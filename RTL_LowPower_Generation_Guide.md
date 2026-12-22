@@ -2,18 +2,26 @@
 
 This guide is for an AI agent that **writes synthesizable Verilog/SystemVerilog RTL from a specification**. Follow it so that the RTL you generate makes the synthesis tool (Design Compiler / Power Compiler, Genus, Yosys and similar) build a design with **low dynamic power**:
 - most flip-flops behind clock gates;
+- a clock-gating tree partitioned into levels that match the activity structure of the design;
 - few clock sinks that toggle on every cycle;
 - clock gates that open only when data really changes;
 - quiet data paths.
 
-The guide is complete on its own. It contains everything needed: the power model, how synthesis tools turn RTL into clock gates, the generation procedure, mandatory coding rules, code templates, decision formulas, a worked example and a final checklist.
+The guide is complete on its own. It contains:
+- the power model;
+- how synthesis tools turn RTL into clock gates;
+- how to partition a multi-level clock-gating tree;
+- the generation procedure;
+- mandatory coding rules and code templates;
+- decision formulas;
+- worked examples;
+- a final checklist.
 
 **In scope** (RTL dynamic power):
-- clock gating through register load enables, at the leaf level and across several levels;
-- register organisation and grouping;
-- operand isolation;
-- glitch reduction;
-- data and bus hold;
+- clock gating through register load enables;
+- multi-level clock-gating trees;
+- register organisation;
+- operand isolation, glitch reduction, data and bus hold;
 - FSM and counter coding;
 - memory access.
 
@@ -23,71 +31,70 @@ Conventions:
 - `q` (suffix `_q`) is a register output.
 - `nxt` (suffix `_nxt`) is the value the register should hold after the next clock edge.
 - `en` (suffix `_en`) is a load enable: the register is written only when `en = 1`.
-- *Duty* `d` of an enable is the fraction of clock edges at which it is 1.
+- *Duty* `d` of an enable or gate is the fraction of clock edges at which it is 1, over the expected use of the design.
 - An enable is **exact** if `en = 0` implies `nxt == q`.
 - *Efficiency* of a clock gate is the fraction of its open edges at which a register behind it really changes.
+- **L1, L2, …** are levels of the clock-gating tree, counted from the root clock. The **leaf level** is the register-group enables.
 
 ---
 
 ## Contents
 
-0. [The ten golden rules](#0-the-ten-golden-rules)
+0. [The golden rules](#0-the-golden-rules)
 1. [Why: where dynamic power goes](#1-why-where-dynamic-power-goes)
 2. [What the synthesis tool does with your RTL](#2-what-the-synthesis-tool-does-with-your-rtl)
 3. [Generation procedure: from spec to low-power RTL](#3-generation-procedure-from-spec-to-low-power-rtl)
 4. [Mandatory coding rules](#4-mandatory-coding-rules)
-5. [Template library](#5-template-library)
-6. [Grouping and gating structure](#6-grouping-and-gating-structure)
+5. [Template library: leaf level](#5-template-library-leaf-level)
+6. [Partitioning a multi-level clock-gating tree](#6-partitioning-a-multi-level-clock-gating-tree)
 7. [Data-path activity](#7-data-path-activity)
 8. [Enable timing](#8-enable-timing)
 9. [Architecture choices that save power](#9-architecture-choices-that-save-power)
 10. [Cost model and decision formulas](#10-cost-model-and-decision-formulas)
-11. [Worked example: APB timer/PWM](#11-worked-example-apb-timerpwm)
+11. [Worked example: APB timer/PWM (two levels)](#11-worked-example-apb-timerpwm-two-levels)
 12. [Self-review checklist and anti-patterns](#12-self-review-checklist-and-anti-patterns)
 
 ---
 
-## 0. The ten golden rules
+## 0. The golden rules
 
 1. **Every register has an explicit load enable**, written as `else if (en) q <= nxt;`. The only exception is a synchroniser for an asynchronous input. A register assigned on every cycle can never be clock-gated.
 2. **Every enable is exact and narrow.** It is 1 only in the cycles where the value really changes or must be reloaded. Do not use enables of the form "while busy": load operands on `start`, shift on the shift strobe, count only while counting.
-3. **Group registers by update event.** Registers written by the same event share one enable expression and one `always_ff`. Every group has **≥ 3 bits**, preferably 4–32.
-4. **Separate fast registers from slow ones.** Counters and shift registers do not share a gate with configuration or status registers.
+3. **Group registers by update event.** Registers written by the same event share one enable and one `always_ff`. Every group has **≥ 3 bits**, preferably 4–32.
+4. **Separate fast registers from slow ones.** Counters and shift registers never share a gate with configuration or status registers.
 5. **FSM state is written under a state-change enable.** Never write `state <= state_nxt` unconditionally.
 6. **No hidden holds:**
    - no `q <= (q & ~clr) | set`;
    - no `q <= 0` default on every cycle;
    - no `else q <= '0` as the last branch;
    - no `'x` assignments.
-7. **Shared conditions are named AND factors.** Write `en = blk_active & local_cond`, so the tool can build a multi-stage gating tree. Every child enable must imply its parent term.
-8. **Enables are shallow.** Derive them from registered state and decoded flags, not from deep arithmetic or late inputs.
-9. **Quiet data paths:**
-   - wide operators take their operands from registers loaded only when the result is used;
-   - otherwise, AND-isolate the operands;
-   - buses hold their value instead of returning to zero.
-10. **Never put logic on a clock.** Use enables and ticks, never `clk & en` and never divided clocks. Use one clock edge per domain.
+7. **Partition the gating tree to match the activity hierarchy.** Use:
+   - 2 levels for a small single-function block;
+   - 3 levels for a block with several functional units;
+   - 4 levels for large or replicated designs (channels, banks, cores).
+
+   Each level has one named **activity term** per node (§6).
+8. **Child ⇒ parent.** Every leaf enable and every child activity term implies all its ancestor terms. Leaves keep their full condition, so correctness never depends on an upper gate.
+9. **Enables and activity terms are shallow and early.** Upper-level terms are *registered* activity flags or simple decodes of registered state. They are never wide ORs of leaf enables, and never contain arithmetic.
+10. **Quiet data paths:**
+    - wide operators take their operands from registers loaded only when the result is used;
+    - otherwise, AND-isolate the operands;
+    - buses hold their value instead of returning to zero.
+11. **Never put logic on a clock** except inside the single clock-gate wrapper. Use enables and ticks, never `clk & en`, never divided clocks. Use one clock edge per domain.
 
 ---
 
 ## 1. Why: where dynamic power goes
 
-`P_dyn = Σ α·C·V²·f`, plus the internal power of the cells. The clock net has activity α = 1. Every flip-flop clock pin, every clock buffer and every clock gate (ICG) that is not itself gated toggles on **every** cycle, even when no data changes. In a control-dominated block (peripheral, bus controller, CPU control path) the clock dominates.
+`P_dyn = Σ α·C·V²·f`, plus the internal power of the cells. The clock net has activity α = 1. Every flip-flop clock pin, every clock buffer and every clock gate (ICG) whose own clock is not gated toggles on **every** cycle, even when no data changes.
 
-Measured on a 1.4 k-flop serial-bus controller (130 nm-class library, 50 MHz, routed, realistic activity):
-
-| Item | Value |
-|---|---|
-| Clock network + flip-flop internal power | 97.5 % of dynamic power with naive RTL |
-| One ungated flip-flop (its clock pin + its share of the clock tree) | ≈ 4.45 µW |
-| One clock gate whose own clock is not gated (it toggles even when closed) | ≈ 3.35 µW |
-| One gated flip-flop at duty d | ≈ 2.43·d µW |
-| All combinational logic | 1–3 % |
-| Rewriting the same function with exact enables, same tool settings | −66 % total power (bus controller), −56 % (small RISC-V core) |
-| Adding a two-level gating tree (block gate above leaf gates) | a further −67 % |
+In control-dominated designs (peripherals, bus controllers, DMA, CPU control paths) the clock network and the flip-flops' internal clock power usually make up most of the dynamic power. The combinational logic is a small share. Two consequences follow:
+- what matters most is **how many clock pins toggle per cycle**, and how much clock wiring and how many buffers drive them;
+- RTL coding decides this, because the synthesis tool can only gate what the RTL expresses as enables, and can only build gating levels that the RTL makes visible.
 
 **Priorities:**
 1. registers that have no enable;
-2. the number of free-running clock sinks (ungated flops plus top-level gates);
+2. **free-running clock sinks**: ungated flops plus clock gates sitting directly on the root clock. A well-partitioned multi-level tree reduces them to a handful;
 3. enable efficiency;
 4. data-path toggling.
 
@@ -97,9 +104,9 @@ For arithmetic-heavy blocks (DSP, multipliers, wide adders), data-path toggling 
 
 ## 2. What the synthesis tool does with your RTL
 
-### 2.1 How a clock gate is inferred
+### 2.1 How a leaf clock gate is inferred
 
-The tool gates **registers with a synchronous load enable**. In RTL, that means a register with a feedback path that keeps its value:
+The tool gates **registers with a synchronous load enable**: registers with a feedback path that keeps their value.
 
 ```systemverilog
 always_ff @(posedge clk or negedge rst_n)
@@ -119,72 +126,107 @@ A group of registers is gated only if **all** of these hold:
 
 Other inference behaviour:
 - **Synchronous reset** counts as a synchronous control, so the gate enable becomes `en | srst`. Keep it inside the same `if` chain.
-- **Max fan-out:** a group larger than the fan-out limit (often 16–64) gets several ICGs with the same enable. Each one is another free-running sink unless a parent gate covers it.
-- **Common-factor (enhanced) gating:** several small groups whose enables share a visible AND factor can be gated together by that factor, if their total width is ≥ 2 × the minimum (6 by default).
-- **Multi-stage gating:** the tool can factor a common AND term out of several leaf enables into an upper gate, so that a gate drives gates. It **only factors enables that already exist and that are written as AND terms**. It never creates an enable for a register that has none.
-- **Gating across hierarchy:** sharing an enable across module boundaries needs a special mode and boundary optimisation. Most flows gate inside each module, so compute each enable in the module that owns its registers.
-- **XOR self-gating** is an optional tool feature that compares D with Q to make an enable for registers that have none. It is a weak safety net: it costs XORs and timing, and it is often unavailable. An exact enable written in RTL is cheaper and narrower.
+- **Max fan-out:** a group larger than the fan-out limit (often 16–64 flops) gets several ICGs with the same enable.
+- **Common-factor gating:** several small groups whose enables share a visible AND factor can be gated together by that factor, if their total width reaches about twice the minimum width.
+- **Multibit flops** are gated only if all their bits share the same enable.
+- **XOR self-gating** is an optional tool feature that compares D with Q to make an enable for registers that have none. It costs XORs and timing and is often unavailable. Never rely on it; write exact enables.
 - **Operand isolation** is not done automatically by mainstream flows. It must be written in RTL (§7).
-- **Multibit flops** are gated only if all their bits share the same enable. Same-enable groups help here too.
 
-### 2.2 Clock-gate timing
+### 2.2 How the tool builds upper levels
 
-The ICG sits upstream of its flops in the clock tree, so its clock arrives earlier than the flops' clock. The enable must arrive before that earlier edge. A gate higher in the tree (a parent gate) sees an even earlier edge. As a result, deep or late enables can fail timing, and the tool or engineer then removes the gate.
+- **Multi-stage gating** (an option, often called `num_stages`):
+  - the tool factors a common AND term out of several leaf enables and puts it in an upper ICG that drives the leaf ICGs;
+  - it only factors terms that already exist and that are written as AND factors;
+  - it never creates an activity term, and never invents a level the RTL does not express;
+  - the result depends on the tool and is hard to predict beyond two stages.
+- **Gating across hierarchy** needs a special mode and boundary optimisation. Without it, enables are factored only inside one module.
+- **RTL-instantiated clock gates** (an ICG wrapper written in RTL) are recognised, kept, and treated as clock-gating cells by synthesis and clock-tree synthesis. This is the deterministic way to build a tree of 3–4 levels (§6.5).
 
-### 2.3 What not to generate
+### 2.3 Clock-gate timing
 
-- `assign gclk = clk & en;` glitches and is not timed as a clock gate.
-- Divided clocks generated by flops create new clock domains.
-- Latches outside a dedicated clock-gate wrapper.
+An ICG sits upstream of its flops in the clock tree, so its clock arrives **earlier** than the flops' clock, and its enable must arrive before that earlier edge. An upper-level ICG sits even closer to the root and sees an even earlier edge. Upper-level terms therefore get the least time. That is why they must be registered or simply decoded (§8).
 
-All gating must come from enables (preferred), or from one technology-independent ICG wrapper (§5.13) when an explicit gating tree is requested.
+### 2.4 What not to generate
+
+- `assign gclk = clk & en;` outside the wrapper, which glitches and is not timed as a gate.
+- Divided clocks made by flops, which create new clock domains.
+- Latches outside the clock-gate wrapper.
 
 ---
 
 ## 3. Generation procedure: from spec to low-power RTL
 
-Do these steps in order. Keep the artefacts of steps 2–3 as a comment block at the top of each module (the **power plan**).
+Do these steps in order. Put the artefacts of steps 2–4 in a comment block at the top of each module, called the **power plan**. The tree of step 4 also goes at the top of the top module.
 
 ### Step 1. Extract from the spec
 
-- Functions, modes and **idle states**: what the block does when nothing happens. Idle is usually most of the time.
-- **Events** that change state: register writes, transfer start/stop, byte received, timer tick, input edge, error.
-- **Rates**: how often each event occurs relative to the clock. Examples: configuration once per use case; one start per transfer; one tick per N cycles; one data bit per baud period.
+- **Functional units:**
+  - bus interface;
+  - register bank;
+  - engines (transmit, receive, compute);
+  - FIFOs and buffers;
+  - channels;
+  - pipelines;
+  - memories.
+- **Modes, phases and idle states.** Idle is usually most of the time.
+- **Events** that change state: register writes, start/stop, data received, timer tick, input edge, error.
+- **Rates**: how often each event occurs relative to the clock.
 - **Observability**: outputs, readable registers, interrupts, and their exact cycle timing.
-- **Mission profile**: which use cases dominate (idle, low-rate traffic, burst traffic). Optimise the common case.
+- **Activity matrix**: for every mode or phase, which units are active. This matrix is the basis of the gating tree:
 
-### Step 2. Register plan
+| Mode / phase | bus IF | regbank | TX engine | RX engine | FIFO | timer |
+|---|---|---|---|---|---|---|
+| idle | listen | – | – | – | – | – |
+| config | ✓ | ✓ | – | – | – | – |
+| transmit | listen | – | ✓ | – | pop | ✓ |
+| receive | listen | – | – | ✓ | push | ✓ |
+
+### Step 2. Register plan (leaf level)
 
 List every state element before writing code:
 
-| Group | Registers (bits) | Update events → enable | Rate class | Reset | Notes |
+| Unit | Group | Registers (bits) | Update events → leaf enable | Rate class | Reset |
 |---|---|---|---|---|---|
-| `cfg_ctrl` | run, irq_en, pol (3) | `cfg_wr & sel_ctrl` | static | async | packed to reach 3 bits |
-| `cnt` | cnt (16) | `tick` | per tick | async | wraps at period |
-| … | | | | | |
+| regbank | `ctrl` | run, irq_en, pol (3) | `cfg_wr & sel_ctrl` | static | async |
+| timer | `cnt` | cnt (16) | `tick` | per tick | async |
 
-Rate classes: **static** (configuration), **per-transfer**, **per-byte/word**, **per-bit/tick**, **every cycle**. Every-cycle registers must be justified (synchronisers or true per-cycle data). They are the only registers without an enable.
+Rate classes:
+- **static** (configuration);
+- **per-transfer**;
+- **per-byte/word**;
+- **per-bit/tick**;
+- **every cycle**.
 
-### Step 3. Enable architecture
+Only synchronisers and true per-cycle data may be every cycle.
 
-- Define **block terms**: rare, shared conditions such as `cfg_wr` (any register write), `xfer_active`, `fifo_push`, `core_active`.
-- Write every leaf enable as `block_term & local_term` where possible (§6.3).
-- Check widths: groups narrower than 3 bits must be merged with groups written by the same event, or packed into the same register word.
-- Decide merges and splits with the formulas in §10.
+### Step 3. Choose the tree depth
 
-### Step 4. Write the RTL
+Choose 2, 3 or 4 levels with §6.2.
 
-Use the templates of §5 and obey every rule of §4.
+### Step 4. Partition the tree
 
-### Step 5. Data-path pass
+Partition the clock-gating tree with §6.3:
+- the nodes of each level and their activity terms;
+- the children of each node;
+- the always-on part;
+- the expected duty of each node.
 
-Apply §7: isolate wide operators, hold buses, register glitchy broadcast signals, choose low-toggle encodings.
+Draw it as an ASCII tree in the power plan.
 
-### Step 6. Self-check
+### Step 5. Write the RTL
 
-- Add the enable assertions (§5.14).
-- Go through the checklist (§12).
-- Make sure that every register of the module appears in the power plan with its enable.
+- Use the leaf templates (§5) and the tree templates (§6.5).
+- Obey every rule of §4.
+
+### Step 6. Data-path pass
+
+Apply §7.
+
+### Step 7. Self-check
+
+- Enable and hierarchy assertions (§5.14, §6.7).
+- The checklist (§12).
+- Every register appears in the power plan with its leaf enable and its tree node.
 
 ---
 
@@ -201,17 +243,19 @@ Apply §7: isolate wide operators, hold buses, register glitchy broadcast signal
 | R7 | A synchronous reset is part of the enable: `if (srst \| en) q <= srst ? RST : nxt;`. |
 | R8 | FSMs: next-state logic in `always_comb` with default `st_nxt = st_q`; register written `else if (st_en) st_q <= st_nxt;`. |
 | R9 | One clock edge per clock domain; slow functions use **tick enables**, never divided clocks. |
-| R10 | No logic on clock nets, and no latches except inside the ICG wrapper. |
+| R10 | No logic on clock nets and no latches, except inside the single ICG wrapper module (§6.5). |
 | R11 | No `initial` blocks for state; resets define the state. |
 | R12 | Do not wrap functional logic in `ifdef SYNTHESIS` / `translate_off`. Only assertions and simulation checks go there. |
-| R13 | Synchronisers: two (or more) plain flops per asynchronous input bit, no enable, nothing else. |
+| R13 | Synchronisers: two (or more) plain flops per asynchronous input bit, no enable, always on the root clock. |
 | R14 | Storage arrays: `if (wr_en_row) mem[i] <= wdata;`. A reset on storage only if the spec makes the stored value observable before it is written. |
-| R15 | Enables are combinational functions of registered state, decoded registered flags, and qualified (selected) inputs. No arithmetic deeper than a comparison. |
-| R16 | Do not use `unique` / `priority` / `parallel_case` unless exclusivity is guaranteed by construction. |
+| R15 | Leaf enables are combinational functions of registered state, decoded registered flags, and qualified inputs. No arithmetic deeper than a comparison. |
+| R16 | Every upper-level activity term is a named signal: a registered flag, or a decode of at most a few registered signals. |
+| R17 | All sequential assignments are non-blocking (`<=`), so that flops on derived gated clocks sample correctly in zero-delay simulation. |
+| R18 | Do not use `unique` / `priority` / `parallel_case` unless exclusivity is guaranteed by construction. |
 
 ---
 
-## 5. Template library
+## 5. Template library: leaf level
 
 Every template is synthesizable SystemVerilog. Rename signals to fit the design.
 
@@ -250,7 +294,7 @@ always_ff @(posedge clk or negedge rst_n)
   else if (pls_q | ev)   pls_q <= ev;
 ```
 
-Single-bit flags are below the width threshold on their own. Put flags written by the same event into one vector, and give the vector the OR of the flag conditions as its enable.
+Single-bit flags are below the width threshold on their own. Put flags written by the same event into one vector, with the OR of the flag conditions as its enable.
 
 ### 5.3 FSM with state-change enable
 
@@ -276,12 +320,12 @@ always_ff @(posedge clk or negedge rst_n)
   else if (st_en) st_q <= st_nxt;
 ```
 
-Registers that are loaded on the same transitions, such as a bit counter reloaded on `S_START`, can share the state's group and enable. Data registers that change on other events keep their own groups.
+Registers loaded on the same transitions (e.g. a bit counter reloaded on `S_START`) can share the state's group. The FSM state also gives the unit's activity term for free: `unit_act = (st_q != S_IDLE)` (§6.4).
 
 ### 5.4 Configuration register bank (APB-style)
 
 ```systemverilog
-logic cfg_wr;                                   // block term shared by all config gates
+logic cfg_wr;                                   // activity term of the register-bank node
 assign cfg_wr = psel & penable & pwrite;
 
 // one gate per register word: fields written together live in the same word
@@ -295,9 +339,9 @@ always_ff @(posedge clk or negedge rst_n)
 ```
 
 Rules for register banks:
-- **Packing.** Pack small fields that software writes together into one word, so the word reaches ≥ 3 bits. A 1-bit control register with its own address stays ungated.
-- **Byte enables.** If byte enables exist, prefer one gate per word with `nxt = (wdata & bmask) | (q & ~bmask)` when partial writes are rare. Use one gate per byte lane when partial writes are common.
-- **Read data.** Gate the read mux with the select, so it is static while the bus is idle. Use an AND-OR one-hot mux. If read data must be registered, load it only on a read access, never on every cycle.
+- **Packing.** Pack small fields that software writes together into one word, so the word reaches ≥ 3 bits.
+- **Byte enables.** Prefer one gate per word with `nxt = (wdata & bmask) | (q & ~bmask)` when partial writes are rare. Use one gate per byte lane when they are common.
+- **Read data.** Gate the read mux with the select, so it is static while the bus is idle. If read data must be registered, load it only on a read access.
 
 ```systemverilog
 always_comb begin
@@ -338,7 +382,7 @@ always_ff @(posedge clk or negedge rst_n)
   else if (out_en) out_q <= out_nxt;
 ```
 
-Use load-on-change only for groups of ≥ 4 bits that change rarely. It costs one XOR per bit plus an OR tree. Never use it for counters or data paths that change on most cycles.
+Use load-on-change only for groups of ≥ 4 bits that change rarely. Never use it for counters or data paths that change on most cycles.
 
 ### 5.6 Counters and timers
 
@@ -372,11 +416,6 @@ always_ff @(posedge clk or negedge rst_n) if (!rst_n) hi_q <= '0; else if (hi_en
 // {hi_q, lo_q} behaves exactly like one wide counter
 ```
 
-Counter rules:
-- A counter is clocked only while it counts or clears.
-- A counter whose value matters only up to a limit saturates there.
-- Use ticks, not divided clocks.
-
 ### 5.7 Shift registers and serialisers
 
 ```systemverilog
@@ -398,7 +437,7 @@ logic [W-1:0] mem [DEPTH];
 // storage: per-row exact enable; no reset (data are read only after being written, behind !empty)
 for (genvar i = 0; i < DEPTH; i++) begin : g_row
   always_ff @(posedge clk)
-    if (push & (wptr_q == i)) mem[i] <= wdata;     // 'push' = shared factor -> parent gate
+    if (push & (wptr_q == i)) mem[i] <= wdata;     // 'push' = activity term of the storage node
 end
 always_ff @(posedge clk or negedge rst_n) if (!rst_n) wptr_q <= '0; else if (push) wptr_q <= wptr_q + 1'b1;
 always_ff @(posedge clk or negedge rst_n) if (!rst_n) rptr_q <= '0; else if (pop)  rptr_q <= rptr_q + 1'b1;
@@ -408,25 +447,23 @@ always_ff @(posedge clk or negedge rst_n)
 assign rdata = mem[rptr_q];                        // or a read register loaded only on pop
 ```
 
-Here `push`, `pop` are the qualified operations (`push = wr_req & ~full`, `pop = rd_req & ~empty`) and DEPTH is a power of 2.
+Here `push = wr_req & ~full` and `pop = rd_req & ~empty`, and DEPTH is a power of 2.
 
-Choosing the storage gating:
-- **Per-row gates** add DEPTH gates. With `push` as a common AND factor, the tool can put one parent gate above them, so that idle rows cost nothing. This is best when writes are rare or the FIFO is deep.
-- **One gate per array** (`if (push) mem[wptr] <= …`, decoder inside the data path) gives one gate, but all rows are clocked on every push. This is acceptable only for small, frequently written arrays.
-- **Large storage** (more than about 1–2 kbit) belongs in an SRAM macro if the technology has one (§7.7).
+Storage gating options:
+- **Per-row leaf gates under a storage node** with term `push`, so that idle rows cost nothing. This is the default.
+- **For deep arrays**, add an intermediate level per bank of rows, with term `push & (wptr_q[MSBs] == b)` (§6.6).
+- **One gate per array** (`if (push) mem[wptr] <= …`) is acceptable only for small, frequently written arrays.
+- **Large storage** (beyond a few kbit) belongs in an SRAM macro when the technology has one.
 
 ### 5.9 Pipeline with valid qualification
 
 ```systemverilog
-// valid bits: pulse-style exact enable; data: loaded only with valid (bubbles are not loaded)
 always_ff @(posedge clk or negedge rst_n)
   if (!rst_n)                v1_q <= 1'b0;
   else if (v0 | v1_q)        v1_q <= v0;                 // add "& ~stall" terms if the pipe stalls
 always_ff @(posedge clk)
   if (v0)                    d1_q <= f(d0);              // no reset on pure data registers
 ```
-
-Data registers without reset are smaller and need no reset tree. Use them when `valid` qualifies every consumer.
 
 ### 5.10 Edge detector and input filter
 
@@ -452,29 +489,21 @@ always_ff @(posedge clk or negedge rst_n)
 ### 5.11 Synchroniser (the only register without an enable)
 
 ```systemverilog
-always_ff @(posedge clk or negedge rst_n)
+always_ff @(posedge clk or negedge rst_n)       // root clock, never a gated clock
   if (!rst_n) {s2_q, s1_q} <= '0;
   else        {s2_q, s1_q} <= {s1_q, async_in};
 ```
 
-Synchronise only truly asynchronous inputs. Never put an enable or logic between the stages.
-
-### 5.12 Multi-stage enable structure
+### 5.12 Leaf enable with ancestor terms (inferred levels)
 
 ```systemverilog
-// block term: registered, rare, early (asserted one cycle before the first child needs a clock)
-always_ff @(posedge clk or negedge rst_n)
-  if (!rst_n)                 xfer_act_q <= 1'b0;
-  else if (xfer_act_q != xfer_act_nxt) xfer_act_q <= xfer_act_nxt;
-
-assign a_en = xfer_act_q & a_local;     // child enable = block term AND local term
-assign b_en = xfer_act_q & b_local;     // child => parent holds by construction
-assign c_en = xfer_act_q & c_local;
+assign a_en = unit_act & a_local;     // leaf = ancestor term(s) AND local condition
+assign b_en = unit_act & b_local;
 ```
 
-Written this way, the tool can factor `xfer_act_q` into a parent gate above the a/b/c leaf gates. The block term must cover every cycle in which any child needs a clock. Each child keeps its full local condition, so correctness never depends on the parent gate.
+This form lets the tool factor `unit_act` into an upper gate (§6.5, method A).
 
-### 5.13 Explicit ICG wrapper (only when an explicit gating tree is requested)
+### 5.13 Clock-gate wrapper (the only place with logic on a clock)
 
 ```systemverilog
 module cg_cell (input logic clk, input logic en, input logic te, output logic gclk);
@@ -488,65 +517,260 @@ module cg_cell (input logic clk, input logic en, input logic te, output logic gc
 endmodule
 ```
 
-Rules for the wrapper:
-- Use one wrapper module for every explicit gate.
-- Tie `te` to scan enable (or 0 if there is no test logic).
-- Never put logic on `gclk`.
-- Registers on `gclk` keep their own full enables.
-- Use an explicit tree only for a block-level parent gate over many leaf groups that are idle together: for example a whole sub-unit that is inactive most of the time, or a large array behind a rare write. Leaf gates should still be inferred from enables.
-
-### 5.14 Enable assertions (simulation only)
+### 5.14 Leaf enable assertions (simulation only)
 
 ```systemverilog
 `ifndef SYNTHESIS
   // the enable is never too narrow: when it is low, the full next-value function equals the held value
-  a_en_g:  assert property (@(posedge clk) disable iff (!rst_n) !g_en |-> (g_nxt == g_q));
-  // child implies parent (multi-stage structure)
-  a_par_a: assert property (@(posedge clk) disable iff (!rst_n) a_en |-> xfer_act_q);
+  a_en_g:    assert property (@(posedge clk) disable iff (!rst_n) !g_en |-> (g_nxt == g_q));
   // optional efficiency probe: gate open but nothing changes (should be rare)
-  c_waste_g: cover property (@(posedge clk) g_en && (g_nxt == g_q));
+  c_waste_g: cover  property (@(posedge clk) g_en && (g_nxt == g_q));
 `endif
 ```
 
-`g_nxt` must be the **complete** next-value function: hold as the default, with every event applied. Then `!g_en |-> g_nxt == g_q` proves that the enable covers every change. Add one assertion per group.
+`g_nxt` must be the **complete** next-value function: hold by default, with every event applied. Add one assertion per group.
 
 ---
 
-## 6. Grouping and gating structure
+## 6. Partitioning a multi-level clock-gating tree
 
-### 6.1 Group width and fan-out
+### 6.1 Concepts
 
-- Every group must be ≥ 3 bits, the default minimum width of the tools. Aim for 4–32 bits per group.
-- Very large groups are split by the tool's fan-out limit into several gates with the same enable. That is fine when a parent term exists (§6.3).
+```
+root clk ──┬── always-on logic (bus decode, synchronisers, wake detection, activity controller)
+           └── L1 gate [ip_act] ──┬── L2 gate [unit_act] ──┬── L3 gate [cluster_act] ──┬── leaf gate [g_en] ── flops
+                                  │                        │                           └── leaf gate ...
+                                  │                        └── leaf gate ...
+                                  └── L2 gate ...
+```
 
-### 6.2 Merge or split
+- **Node.** A node is a clock gate driven by an **activity term**. The term is 1 in every cycle in which any flop below the node may need a clock edge.
+- **Leaf gates.** Leaf gates are the register-group enables of §5. They stay exact.
+- **Upper nodes.** Upper nodes are coarse: they are open whenever their subtree is active. Their duty is ≥ the duty of each child.
+- **Free-running sinks.** Only the always-on logic and the L1 gate(s) see the root clock on every cycle. Every level below adds a filter: a closed node stops its whole subtree, including the leaf ICGs' own clock pins and the clock buffers and wiring of the subtree.
+- **Correctness invariant.** Every leaf enable and every child term implies all its ancestor terms (**child ⇒ parent**). When it holds, the upper gates never change the function; they only remove clock edges that no flop would use.
 
-- **Merge** groups whose registers change in the same cycles, or that almost never change (all static configuration written by one event).
-- **Split** a group when one part changes often and another rarely: never put a counter in the same group as configuration.
-- Use formula (b) of §10 when unsure.
+### 6.2 Choosing the depth
 
-### 6.3 Parent (block) terms
+The depth is counted in gate levels from the root down to the flops, including the leaf.
 
-- Many leaf groups that are idle together most of the time should share a named block term in their enables. Examples:
-  - `cfg_wr` for the register bank;
-  - `push` for storage rows;
-  - `xfer_act` for a transfer engine;
-  - `core_act` for a processing unit.
-- A parent gate pays off when `k·(1 − d_p) > 1 + b` (§10).
-- Two levels (parent + leaf) is the normal target. Add a third level only for large arrays behind a very rare event.
-- **Child ⇒ parent.** Every child enable implies its parent term; check this with an assertion (§5.14).
-- **Parent terms are registered or decoded:** a registered "active" flag or a decoded address/state flag, never a wide OR of many child enables (§8).
+| Design class | Typical content | Depth | Levels |
+|---|---|---|---|
+| Small, one function | a single engine or a small peripheral, up to a few hundred flops, a few dozen leaf groups | **2** | L1 block (`ip_act`) → leaf |
+| Medium, several units | several functional units (bus IF + register bank + TX/RX engines + FIFOs + timers), hundreds to a few thousand flops | **3** | L1 block → L2 unit → leaf |
+| Large or replicated | multi-channel engines, multi-bank storage, CPU or accelerator cores, several thousand flops or more, independent sub-modes | **4** | L1 block → L2 unit / channel → L3 cluster / bank / stage → leaf |
 
-### 6.4 Co-idleness and locality
+The flop counts are orientation only. Decide with these criteria:
+1. **Fan-out.** Add a level under a node when it has many children: more than about 8–16 child gates, or a single leaf group split many times by the fan-out limit.
+2. **Duty contrast.** Add a level only when a subset of the children is idle together **much more often** than their parent (§10, formula (d)). A level whose duty is close to its parent's saves nothing.
+3. **At least three children** under every intermediate node. A node with one or two children is pure overhead: merge it with its parent or child.
+4. **Natural boundaries.** Levels should follow the design hierarchy: block → unit → channel/bank/stage → register group. Activity terms are then available locally and clock subtrees stay compact after placement.
+5. **Timing budget.** Each level is one more ICG on the clock path and gets an earlier clock edge for its enable. At high frequency relative to the library speed, stop at 3 levels. Never exceed 4 levels inside one block.
 
-- Registers whose idle cycles coincide can share a gate almost for free.
-- Registers of the same function usually sit close together after placement, which keeps gated sub-trees short.
-- Do not share a gate across unrelated sub-units unless they are idle together almost always.
+### 6.3 Partitioning procedure
 
-### 6.5 Hierarchy
+1. **List the leaf groups** (register plan) with their unit, events and expected duty.
+2. **Build the activity matrix** (modes × units, §3 step 1). Units that are inactive in the same modes are candidates for one node.
+3. **Separate the always-on part.** It stays on the root clock:
+   - bus address decode and the bus handshake needed to wake the block;
+   - synchronisers;
+   - input wake detectors;
+   - interrupt outputs that must be valid while the block sleeps;
+   - the activity controller that computes the L1 term.
 
-- Compute each enable inside the module that owns its registers.
-- When a block term serves several sub-modules, pass it as a named port (`blk_act`) and AND it into each child enable inside the sub-module.
+   Keep it as small as possible.
+4. **Form the nodes top-down.**
+   - L1 = everything except the always-on part.
+   - L2 = one node per functional unit (register bank, each engine, each FIFO, timer, CSR block, each channel).
+   - L3 = clusters inside a large unit (per channel function, per memory bank, per pipeline stage, per descriptor set).
+   - The leaf level is the register groups.
+5. **Check every node** with the criteria of §6.2:
+   - merge nodes with < 3 children;
+   - split nodes with too many children and a strong duty contrast;
+   - move a leaf group that is active in different modes from its siblings to the node whose activity matches it.
+6. **Define one activity term per node** (§6.4) and verify child ⇒ parent for each term.
+7. **Decide the implementation method** (§6.5) and write the tree into the power plan:
+
+```
+clk (root)
+├─ always-on: apb decode, sync[3:0], wake_det, act_ctl                    (free-running)
+└─ L1 ip_act = act_ctl.ip_act_q                                     duty: low (traffic only)
+   ├─ L2 rb_act   = cfg_wr                                          duty: very low
+   │   └─ leaf: ctrl(8) div(16) ie(6) ...
+   ├─ L2 tx_act   = tx_busy_q | tx_start                            duty: TX share of time
+   │   └─ leaf: tx_fsm(3) tx_sh(9) tx_bc(4) tx_baud(16)
+   ├─ L2 rx_act   = rx_busy_q | rx_start_det                        duty: RX share of time
+   │   └─ leaf: rx_fsm(3) rx_sh(9) rx_bc(4) rx_baud(16) rx_flt(4)
+   └─ L2 fifo_act = push | pop                                      duty: per byte
+       └─ leaf: rows[16](8 each) ptrs(10) cnt(5)
+```
+
+### 6.4 Designing activity terms
+
+An activity term must be **a superset** of the activity of its subtree, **early**, and **cheap**.
+
+| Source | Typical term |
+|---|---|
+| FSM not idle | `unit_act = (st_q != S_IDLE) \| start_req` |
+| Busy flag | `unit_act = busy_q \| start` |
+| Register-bank access | `rb_act = psel & penable & pwrite` (write), plus read capture if registered |
+| Storage | `mem_act = push`, per bank `push & (wptr_q[MSB:K] == b)` |
+| Channel enable | `ch_act[i] = ch_en_q[i] & (ch_busy_q[i] \| ch_req[i])` |
+| Tick-driven unit | `tmr_act = run_q` (the prescaler runs; the counter leaf uses `tick`) |
+| Pipeline stage | `stg_act[k] = valid_q[k-1] \| valid_q[k]` |
+| Block | `ip_act = bus_sel \| (|unit_act_q) \| wake_event` (registered, see below) |
+
+Rules:
+1. **Registered flags for L1 and L2.** Compute `act_nxt` from wake events and "still active" conditions, and register it.
+   - The flag must rise **one cycle before** the first child needs a clock, or be ORed with the combinational wake event for that first cycle: `act = act_q | wake`.
+   - It must fall only **after** the last child edge (include the completion cycle).
+2. **The term's flop lives one level up.** The flop that holds the term of node N must be clocked by N's parent clock (or the root), never by N's own gated clock. Otherwise the node can never wake up.
+3. **The parent sees the child's wake events.** The parent term must cover every cycle in which a child term may change, including the cycle it rises. In practice: `parent_act ⊇ OR of (child_act | child_wake)`.
+4. **Cross-unit hand-offs.** When unit A produces data for unit B (e.g. register bank → TX FIFO push), the receiving flops are clocked only if B's subtree is open in that cycle. Either:
+   - include the hand-off event in B's term (`fifo_act = push | pop`);
+   - or put the receiving storage in A's subtree.
+5. **No wide ORs as terms.** Never build a parent term as the OR of all leaf enables below it. That OR is deep, late and glitchy. Use the unit's state (busy, FSM, valid) instead, since it already summarises the subtree.
+6. **Coarse is fine, narrow is fatal.** A term that is too wide only wastes some power. A term that is too narrow loses clock edges and breaks the function. When in doubt, widen the term by one cycle.
+7. **Leaves stay exact.** Ancestor terms never replace the leaf's own condition.
+
+### 6.5 Implementation methods
+
+**Method A: inferred levels.** Use it for depth 2, and for depth 3 when the tool's multi-stage option is known to be used.
+- Write every leaf enable as `term_L1 & term_L2 & … & local`, with each term a named signal (§5.12).
+- The tool can factor the common terms into upper gates when the number of stages is set to the planned depth.
+- The tree is not guaranteed: the tool decides which factors to share, and the result often stops at two stages.
+
+```systemverilog
+assign tx_sh_en  = ip_act & tx_act & (load | (tx_busy_q & bit_tick));
+assign tx_bc_en  = ip_act & tx_act & (load | (tx_busy_q & bit_tick));
+assign tx_bd_en  = ip_act & tx_act & tx_busy_q;
+```
+
+**Method B: explicit gated clocks.** This is required for depth ≥ 3 when the structure must be deterministic, and recommended for depth 4.
+- Instantiate one `cg_cell` (§5.13) per upper node, from L1 down to the last level above the leaf.
+- Pass the gated clock down as the clock port of the unit or cluster module.
+- The leaf level stays inferred from enables inside each module.
+
+```systemverilog
+module ip_top (input logic clk, rst_n, scan_en, /* bus and I/O ports */ ...);
+  // ---------------- always-on (root clock) ----------------
+  logic ip_act_q, ip_act, wake;
+  assign wake = bus_sel | rx_start_det | tx_req;          // shallow decode of root-domain signals
+  always_ff @(posedge clk or negedge rst_n)                // L1 term flop on the root clock
+    if (!rst_n)                          ip_act_q <= 1'b0;
+    else if (ip_act_q != ip_act_nxt)     ip_act_q <= ip_act_nxt;
+  assign ip_act_nxt = wake | tx_busy_q | rx_busy_q | fifo_nempty_q;   // stays on until all units are idle
+  assign ip_act     = ip_act_q | wake;                     // open in the wake cycle too
+
+  logic clk_ip;
+  cg_cell u_cg_l1 (.clk(clk), .en(ip_act), .te(scan_en), .gclk(clk_ip));
+
+  // ---------------- L2 nodes (terms computed in the clk_ip domain or the root domain) ----------------
+  logic clk_rb, clk_tx, clk_rx, clk_ff;
+  cg_cell u_cg_rb (.clk(clk_ip), .en(cfg_wr),               .te(scan_en), .gclk(clk_rb));
+  cg_cell u_cg_tx (.clk(clk_ip), .en(tx_busy_q | tx_start), .te(scan_en), .gclk(clk_tx));
+  cg_cell u_cg_rx (.clk(clk_ip), .en(rx_busy_q | rx_start), .te(scan_en), .gclk(clk_rx));
+  cg_cell u_cg_ff (.clk(clk_ip), .en(push | pop),           .te(scan_en), .gclk(clk_ff));
+
+  regbank   u_rb (.clk(clk_rb), .rst_n, ...);   // leaf enables inside (inferred)
+  tx_engine u_tx (.clk(clk_tx), .rst_n, ...);   // its busy flag tx_busy_q must be clocked by clk_ip
+  rx_engine u_rx (.clk(clk_rx), .rst_n, ...);   //   or the root clock (rule 6.4-2)
+  fifo      u_ff (.clk(clk_ff), .rst_n, ...);
+endmodule
+```
+
+Rules for method B:
+- **One wrapper** module for every gate. `te` goes to scan enable (or 0 without test logic) at **every** level.
+- **No logic on gated clocks.** A gated clock only goes through `cg_cell` instances and module clock ports.
+- **Terms of node N are clocked by N's parent clock.** In the example, `tx_busy_q` and `rx_busy_q` are clocked by `clk_ip` or `clk`, not by `clk_tx` / `clk_rx`. Put the busy flag in a small controller of the parent, or route the busy flop's clock from the parent.
+- **Leaf flops keep their full enables.** A flop on `clk_tx` still uses `if (tx_sh_en)`.
+- **Asynchronous resets** are unaffected by the gates.
+- **Synchronisers** and other always-on flops never sit on a gated clock.
+- **Clock-tree synthesis** sees these gates as clock-gating cells. Latency balancing across levels may add delay buffers to the shallower branches. Keep the tree balanced in depth where possible: every leaf sits at the same number of levels. Otherwise state in the power plan which branches are shallower.
+
+**Method C: mixed.** Use method B for L1 and L2 (explicit, deterministic, where the big savings are) and method A below (inferred leaves, optionally an inferred L3 by AND factoring). This is the recommended default for depth 3–4.
+
+### 6.6 Reference trees by design class
+
+**Small peripheral (depth 2):**
+
+```
+clk ─ always-on (bus decode, sync, wake)
+    └ L1 ip_act ─ leaf: cfg words, status, fsm, counters, shift registers
+```
+
+**Serial controller with FIFOs (depth 3):**
+
+```
+clk ─ always-on (bus decode, sync, start detect, act_ctl)
+    └ L1 ip_act
+        ├ L2 rb_act   = cfg_wr                 ─ leaf: config words
+        ├ L2 tx_act   = tx_busy | tx_start     ─ leaf: fsm, shift, bit cnt, baud cnt
+        ├ L2 rx_act   = rx_busy | start_det    ─ leaf: fsm, shift, bit cnt, baud cnt, filter
+        ├ L2 txf_act  = tx_push | tx_pop       ─ leaf: rows, ptrs
+        └ L2 rxf_act  = rx_push | rx_pop       ─ leaf: rows, ptrs
+```
+
+**Multi-channel DMA / multi-port engine (depth 4):**
+
+```
+clk ─ always-on (bus slave decode, request sync, arbiter state, act_ctl)
+    └ L1 dma_act = any channel enabled & (busy | request)
+        ├ L2 cfg_act = cfg_wr                                    ─ leaf: global config
+        ├ L2 ch_act[i] = ch_en[i] & (ch_busy[i] | ch_req[i])      (one per channel)
+        │   ├ L3 desc_act[i] = desc_load[i]                      ─ leaf: descriptor fields
+        │   ├ L3 addr_act[i] = ch_xfer[i]                        ─ leaf: src/dst address counters, length
+        │   └ L3 buf_act[i]  = buf_push[i] | buf_pop[i]          ─ leaf: buffer rows
+        └ L2 bus_act = master_busy                               ─ leaf: master interface regs
+```
+
+**Processor core or accelerator (depth 3–4):**
+
+```
+clk ─ always-on (debug/interrupt wake, sync, act_ctl)
+    └ L1 core_act = !sleep | wake
+        ├ L2 fetch_act  = fetch_valid | redirect     ─ leaf: pc, fetch buffer
+        ├ L2 exec_act   = issue_valid                ─ leaf: operand regs, result regs
+        ├ L2 muldiv_act = md_start | md_busy         ─ leaf: md operands, iteration regs
+        ├ L2 lsu_act    = mem_req | mem_wait         ─ leaf: address, data, byte enables
+        ├ L2 csr_act    = csr_wr | trap | count_tick ─ leaf: CSR words, split counters
+        └ L2 rf_act     = rf_we
+            └ L3 bank_act[b] = rf_we & (rd_addr[MSB:K] == b)   ─ leaf: register rows
+```
+
+**Large register file or memory built from flops (depth 3–4):**
+
+```
+L1 (unit term) → L2 any write (we) → L3 bank (we & addr high bits) → leaf rows (we & addr == row)
+```
+
+### 6.7 Tree assertions (simulation only)
+
+```systemverilog
+`ifndef SYNTHESIS
+  // child => parent, for every leaf enable and every child term (the ICG latch samples while clk is low)
+  a_tx_leaf_par: assert property (@(negedge clk) disable iff (!rst_n) tx_sh_en |-> (tx_act && ip_act));
+  a_tx_par:      assert property (@(negedge clk) disable iff (!rst_n) tx_act   |-> ip_act);
+  // no flop below a node changes while the node is closed (generic form per register group)
+  a_tx_quiet:    assert property (@(posedge clk) disable iff (!rst_n) !tx_act |=> $stable(tx_sh_q));
+  // a node is not open for nothing for long periods (efficiency probe)
+  c_tx_idle_open: cover property (@(posedge clk) tx_act && !tx_sh_en && !tx_bc_en && !tx_bd_en);
+`endif
+```
+
+Write one child ⇒ parent assertion for every leaf group and every node.
+
+### 6.8 Documentation in the power plan
+
+For every node, record:
+- the level;
+- the term and its definition;
+- where the term's flop is clocked;
+- the children;
+- the expected duty per mode;
+- the implementation method (A, B or C).
+
+For every leaf group, record its node. Synthesis and clock-tree engineers use this table to set the number of stages, the fan-out limits and the latency-balancing choices.
 
 ---
 
@@ -555,39 +779,38 @@ Rules for the wrapper:
 ### 7.1 Operand isolation
 
 A multiplier, divider, wide adder or comparator toggles whenever its operands change, even if its result is not used.
-- **Preferred:** feed it from operand registers that are loaded only when the result will be used (`if (start) a_q <= a;`). The unit is then quiet automatically.
-- **Otherwise:** AND-isolate the operands, `a_iso = a & {W{use}}`. Do this for units ≥ 8 bits whose result is used in fewer than about half of the cycles. Isolation adds delay and toggles itself when `use` changes.
+- **Preferred:** feed it from operand registers loaded only when the result will be used (`if (start) a_q <= a;`). The unit is then quiet automatically.
+- **Otherwise:** AND-isolate the operands, `a_iso = a & {W{use}}`, for units ≥ 8 bits whose result is used in fewer than about half of the cycles.
 - **Select ordering:** put the expensive operator behind the rarely taken mux select, so its operands can be held.
 
 ### 7.2 Glitch reduction
 
-Glitches grow with logic depth and unbalanced arrival times: ripple chains, long `if/else if` priority chains, cascaded muxes, wide comparators on counters, XOR trees.
-- Use AND-OR one-hot selects instead of long priority chains when the conditions are exclusive by construction.
+- Use AND-OR one-hot selects instead of long `if/else if` priority chains, when the conditions are exclusive by construction.
 - Use balanced adder trees for sums of many terms.
-- Register a glitchy signal before it drives a high-fan-out net or a long route, when the latency is allowed by the spec.
-- Keep memory chip-enables and wide mux selects glitch-free: drive them from registers or from simple decodes of registers. An ICG filters glitches on its own enable, but SRAM enables and mux selects do not.
+- Register a glitchy signal before it drives a high-fan-out net or a long route, when the latency is allowed.
+- Drive memory chip-enables and wide mux selects from registers or from simple decodes of registers. An ICG filters glitches on its own enable, but SRAM enables and mux selects do not.
 
 ### 7.3 Precompute and share decoded flags
 
 - Compute a comparison such as `cnt == LIMIT` or `addr == REG_X` once, and register it if it is used much later.
-- Share one comparator between users of the same comparison within one `always` block (tools share resources only within a block).
-- Share an arithmetic unit between correlated operands only. Multiplexing unrelated operands into one unit increases its toggling.
+- Share one comparator between users of the same comparison within one `always` block.
+- Share an arithmetic unit only between correlated operands. Multiplexing unrelated operands into one unit increases its toggling.
 
 ### 7.4 Hold instead of zeroing
 
-- `assign bus = valid ? data : '0;` toggles every bit twice per transfer. Hold the last value (`if (valid) bus_q <= data;`), or leave the data unqualified when the consumer ignores it while invalid.
+- `assign bus = valid ? data : '0;` toggles every bit twice per transfer. Hold the last value instead, or leave the data unqualified when the consumer ignores it.
 - Do not clear data registers at the end of a transfer when they are reloaded at the next start.
-- For top-level outputs, follow the spec exactly. Holding is allowed only where the spec defines the value as don't-care.
+- For top-level outputs, follow the spec exactly.
 
 ### 7.5 Encodings
 
-- Gray code (or another low-toggle code) for counters and pointers that change often and feed wide logic, or that cross clock domains.
+- Gray code for counters and pointers that change often and feed wide logic, or that cross clock domains.
 - One-hot FSMs when the decode is heavy; compact binary when the FSM is small and changes rarely.
-- Down-counters to zero, because a zero detect is cheap.
+- Down-counters to zero.
 
 ### 7.6 Shared-bus inputs
 
-A slave on a shared bus sees every transfer addressed to other slaves. Qualify address and data decoding with the slave's own select before they reach wide logic. Register bus inputs only when the slave is selected.
+Qualify address and data decoding with the slave's own select before they reach wide logic. Register bus inputs only when the slave is selected.
 
 ### 7.7 Memories
 
@@ -599,10 +822,12 @@ A slave on a shared bus sees every transfer addressed to other slaves. Qualify a
 
 ## 8. Enable timing
 
-- Gate enables feed a latch clocked by an earlier version of the clock (§2.2). Keep them **shallow**: registered state → small decode → enable.
-- No adders, multipliers or long carry chains in an enable. If an enable needs `cnt + 1 == LIMIT`, precompute `cnt == LIMIT-1` or register the flag.
-- Late primary inputs in an enable: AND them with an early, registered term. The early term alone then still gives a useful gate if the late term must be excluded from the gate enable.
-- Parent terms sit highest in the clock tree and have the least time. Use a **registered** activity flag that rises one cycle before the first child needs a clock and falls after the last one. A combinational OR of tens of child enables as a parent can lose several nanoseconds of setup margin.
+- **Leaf enables:** registered state → small decode → enable. No adders, multipliers or carry chains. If an enable needs `cnt + 1 == LIMIT`, use `cnt == LIMIT-1` or register the flag.
+- **Late primary inputs:** AND them with an early registered term, so that a useful gate remains even if the late term must be dropped from the gate enable.
+- **Upper-level terms** have the earliest clock and the least time:
+  - L1 and L2 terms are registered flags (with the one-cycle lead of §6.4), or a decode of at most a few registered signals;
+  - L3 terms may be a shallow decode such as `we & (addr[MSB:K] == b)`, with `we` and `addr` from registers.
+- **Depth and frequency:** each additional level shortens the enable budget of the levels above it. When the clock period is tight, use fewer levels (§6.2, criterion 5).
 
 ---
 
@@ -611,62 +836,73 @@ A slave on a shared bus sees every transfer addressed to other slaves. Qualify a
 When generating from a spec you also choose the micro-architecture. Prefer:
 
 - **Tick enables instead of clock dividers.** A slow function clocked by `tick` behind a gate costs about the same as a divided clock, with no new clock domain.
-- **Event-driven control.** FSMs that wait in idle states with no activity. Avoid polling counters that run while nothing happens. Timeouts saturate.
-- **Register organisation by write event.** Group configuration fields by how software uses them: fields written together go in the same word.
-- **Rate-separated sub-units.** Separate the always-on part (bus interface, wake-up detection) from the per-transfer engine, so a block term can gate the engine while idle.
-- **Minimal registers.** Do not register outputs, add pipeline stages or duplicate state unless the spec or timing needs them. Every flop costs clock power.
-- **No reset on pure data and storage** when valid flags or empty flags guarantee that the data is written before it is used. Keep resets on control state, and wherever the spec makes the value observable.
-- **Quiescence visibility.** If the spec allows or asks for it, provide an idle/quiescent status that a system clock controller can use to stop the block's clock entirely. This is the largest saving in real use (about −75 % for a mostly idle peripheral). Never add ports the spec does not define without approval.
-- **Storage technology.** Use an SRAM macro for large storage when available; flops for small FIFOs, with row gating and a parent term.
+- **Event-driven control.** FSMs wait in idle states with no activity. Avoid polling counters that run while nothing happens. Timeouts saturate.
+- **Units with clear busy/idle state.** Give every functional unit an explicit busy flag or idle FSM state. This makes its activity term free and accurate (§6.4).
+- **A small always-on part.** Keep only bus decode, synchronisers, wake detection and the activity controller on the root clock. Everything else sits behind L1.
+- **Register organisation by write event.** Fields written together go in the same register word.
+- **Minimal registers.** Do not add output registers, pipeline stages or duplicate state unless the spec or timing needs them.
+- **No reset on pure data and storage** when valid or empty flags guarantee that data is written before it is used.
+- **Quiescence visibility.** If the spec allows or asks for it, provide an idle/quiescent indication derived from the L1 term, so that a system clock controller can stop the block's clock entirely. Never add ports the spec does not define without approval.
+- **Storage technology.** Use an SRAM macro for large storage when available. Small storage built from flops uses row gating under a storage node.
 
 ---
 
 ## 10. Cost model and decision formulas
 
-The values come from a 130 nm-class library at 50 MHz. Absolute numbers scale with f·C·V², but the **ratios** carry over:
-- a free-running ICG costs about 0.75 × an ungated flop;
-- a gated flop costs about 0.55 × an ungated flop × its duty;
-- a clock delay buffer added for latency balancing costs about 1–1.5 ICGs.
+Use symbolic unit costs per clock cycle:
+- **F**: one flip-flop clock pin plus its share of the clock wiring and buffers;
+- **G**: one ICG clock pin plus its share of the clock wiring and buffers. G is of the same order as F, typically between one and two F;
+- **B**: extra clock buffers that clock-tree synthesis adds for one more gate level (latency balancing), in the same unit.
 
-| Quantity | Value |
-|---|---|
-| Ungated flop | 4.45 µW |
-| Free-running ICG | 3.35 µW |
-| ICG behind a parent gate of duty d_p | 1.33·d_p µW |
-| Gated flop at duty d | 2.43·d µW |
-| Gated sub-tree, n flops, wire length L µm | d·(2.26·n + 0.070·L + 13.5) µW |
+A flop behind gates of combined duty d costs about d·F. An ICG whose own clock has duty d costs about d·G.
 
 **(a) Gate a group of n flops with duty d?**
 
 ```
-n · (1 − d) > 0.75
+n · F · (1 − d) > G            (with G ≈ F:  n · (1 − d) > 1)
 ```
 
-This is true for almost any group with n ≥ 3 and d < 0.7. Never gate a lone bit: group it.
+This is true for almost any group with n ≥ 3 and d < 0.6. Never gate a lone bit: group it.
 
-**(b) Merge groups into one gate?** Δd_i is the extra duty that group i suffers when it shares the union enable. Merge if
-
-```
-2.43 · Σ n_i · Δd_i  <  3.35
-```
-
-**(c) Parent gate over k child gates** with parent duty d_p, and b = extra clock delay buffers in ICG units (large when the clock-tree tool balances latency across gate levels, about 0 otherwise). Add the parent if
+**(b) Merge leaf groups into one gate?** Δd_i is the extra duty that group i gets from the union enable. Merge if
 
 ```
-k · (1 − d_p) > 1 + b
+F · Σ n_i · Δd_i  <  G
 ```
 
-**(d) Load-on-change** for w bits that change in a fraction c of cycles. The saving is about w·4.45·(1 − c) − 3.35 − (0.1…0.2)·w µW. It pays for w ≥ 4 when c < 0.5.
+**(c) Add a parent node over k child gates** whose own clock has duty d_up, with parent duty d_p. Add it if
 
-**(e) Per-row versus per-array gating** of a storage array with R rows of w bits, write rate r per cycle:
-- per row (with parent `push`): ≈ R·1.33·r + w·2.43·r;
-- per array: ≈ 3.35 + R·w·2.43·r.
+```
+k · G · (d_up − d_p)  >  G · d_up + B
+```
 
-Per row wins for all but tiny arrays.
+Directly under the root (d_up = 1) this becomes `k·(1 − d_p) > 1 + B/G`.
+
+**(d) Insert an intermediate level** between node P (duty d_P) and a subset S of its children (k_s children, combined duty d_s). Insert it if
+
+```
+k_s · (d_P − d_s)  >  d_P + B/G
+```
+
+A level pays off only with several children (k_s ≥ 3) and a clear duty contrast (d_s well below d_P).
+
+**(e) Load-on-change** for w bits that change in a fraction c of the cycles, with X the cost per bit of the comparator. Use it if
+
+```
+w · F · (1 − c)  >  G + w · X
+```
+
+It pays for w ≥ 4 and c < 0.5.
+
+**(f) Storage array**, R rows of w bits, write rate r per cycle:
+- per-row gates under a node with term `push`: ≈ R·G·r + w·F·r;
+- one gate per array: ≈ G + R·w·F·r.
+
+Per row wins for all but tiny arrays. Add a bank level (formula (d)) when R is large.
 
 ---
 
-## 11. Worked example: APB timer/PWM
+## 11. Worked example: APB timer/PWM (two levels)
 
 **Spec (summary).** APB slave, 32-bit data.
 
@@ -684,16 +920,26 @@ Behaviour:
 - `pwm_o = POL ^ (RUN & (COUNT < CMP))`, registered.
 - `irq_o = OVF & IRQ_EN`.
 
+**Depth.** Small, single-function block: two levels (§6.2). Upper nodes use inferred factoring (method A): `cfg_wr` for the register bank, `run`-based terms for the counters.
+
 **Power plan.**
+
+```
+clk (root)
+├─ ungated 1-bit flops: ovf, pwm (below width, accepted)
+├─ node cfg_wr ─ leaf: ctrl(3) presc(16) period(16) cmp(16)       duty: register writes only
+└─ leaf psc(16)  en = run | psc != 0                               duty: while running
+   leaf cnt(16)  en = tick                                         duty: per tick
+```
 
 | Group | Bits | Enable | Rate | Note |
 |---|---|---|---|---|
-| ctrl | 3 | `cfg_wr & a==CTRL` | static | the three CTRL bits are packed in one word to reach 3 bits |
-| presc, period, cmp | 16 each | `cfg_wr & a==…` | static | `cfg_wr` = block term of the bank |
-| psc (prescaler) | 16 | `run \| psc!=0` | every cycle while running | clears once after stop, then idle |
+| ctrl | 3 | `cfg_wr & a==CTRL` | static | the CTRL bits are packed in one word to reach 3 bits |
+| presc, period, cmp | 16 each | `cfg_wr & a==…` | static | common factor `cfg_wr` |
+| psc | 16 | `run \| psc!=0` | every cycle while running | clears once after stop, then idle |
 | cnt | 16 | `tick` | per tick | |
-| ovf | 1 | `wrap \| clr` | rare | 1 bit: below width, accepted |
-| pwm | 1 | `pwm_nxt != pwm_q` | per edge of PWM | 1 bit: below width, accepted (registered output by spec) |
+| ovf | 1 | `wrap \| clr` | rare | below width, accepted |
+| pwm | 1 | `pwm_nxt != pwm_q` | per PWM edge | below width, accepted (registered output by spec) |
 
 ```systemverilog
 module lp_timer (
@@ -709,7 +955,7 @@ module lp_timer (
   localparam logic [4:0] A_CTRL = 5'h00, A_PRESC = 5'h04, A_PERIOD = 5'h08,
                          A_CMP  = 5'h0C, A_STAT  = 5'h10, A_COUNT  = 5'h14;
 
-  // ---------------- register bank: block term cfg_wr ----------------
+  // ---------------- register bank: node term cfg_wr ----------------
   logic        cfg_wr;
   logic [2:0]  ctrl_q;                    // {pol, irq_en, run}
   logic [15:0] presc_q, period_q, cmp_q;
@@ -788,15 +1034,13 @@ module lp_timer (
 endmodule
 ```
 
-Results of this structure:
-- **Idle** (RUN = 0): every register except the 1-bit `pwm_q` and `ovf_q` sits behind a closed gate. The free-running clock reaches only six ICGs (ctrl, presc, period, cmp, psc, cnt) and those two flops. The four configuration gates share the `cfg_wr` factor, so a parent gate can cover them as well.
-- **Running:** only the prescaler is clocked on every cycle. The counter is clocked once per tick; configuration and status are clocked only on writes or wraps.
-
-A naive version of the same spec clocks most of its flops on every cycle:
-- `cnt <= tick ? … : cnt` written as a two-process `cnt_nxt` without an enable;
-- prescaler always counting;
-- registered `prdata` loaded every cycle;
-- `pwm_o <= …` every cycle.
+What this structure achieves:
+- **Idle** (RUN = 0): every register except the 1-bit `pwm_q` and `ovf_q` sits behind a closed gate. The free-running clock reaches only the leaf ICGs and those two flops. The four configuration gates share the `cfg_wr` factor, so an upper gate can cover them.
+- **Running:** only the prescaler is clocked on every cycle. The counter is clocked once per tick; configuration and status only on writes or wraps.
+- **Scaling up.** If this timer became one of eight channels in a larger block, the plan would move to depth 3–4:
+  - L1 `tmr_act` (any channel running, or a register access);
+  - L2 `ch_act[i] = run_q[i]`, with the channel's psc and cnt groups as leaves;
+  - L2 `cfg_wr` for the shared register bank.
 
 ---
 
@@ -804,19 +1048,23 @@ A naive version of the same spec clocks most of its flops on every cycle:
 
 ### 12.1 Checklist (all must be "yes")
 
-- [ ] Every module starts with a power plan: groups, bits, enables, rates.
-- [ ] Every register appears in the plan. Registers without an enable are synchronisers only.
-- [ ] Every group ≥ 3 bits, or explicitly accepted as a small ungated exception (with a reason).
-- [ ] Enables are exact and narrow: start / strobe / tick / write events, not "while busy".
+- [ ] The top module has a power plan: depth (2/3/4) with justification, an ASCII tree of nodes and activity terms, the always-on part, and the duty per node.
+- [ ] Every module has its leaf register plan; every register appears with its leaf enable and its tree node.
+- [ ] Registers without an enable are synchronisers only, on the root clock.
+- [ ] Every leaf group ≥ 3 bits, or an accepted small exception with a reason.
+- [ ] Leaf enables are exact and narrow: start / strobe / tick / write events, not "while busy".
 - [ ] Fast registers are separate from slow ones.
-- [ ] FSM state written under a change enable.
+- [ ] FSM state is written under a change enable.
 - [ ] No hidden holds, no per-cycle defaults, no `'x`, synchronous reset inside the enable.
-- [ ] Shared conditions written as named AND factors. Child ⇒ parent asserted.
-- [ ] Enables shallow; parent terms registered or decoded.
-- [ ] Wide operators isolated or fed from enabled registers; buses hold; glitchy broadcasts registered.
-- [ ] No logic on clocks; no divided clocks; no latches outside the ICG wrapper; one edge per domain.
+- [ ] Every intermediate node has ≥ 3 children and a clear duty contrast with its parent.
+- [ ] Every node term is a named, registered flag or a shallow decode; no wide OR of leaf enables.
+- [ ] Each node term's flop is clocked by the parent level or the root, never by its own gated clock.
+- [ ] Child ⇒ parent holds for every leaf and node, with assertions written (§6.7).
+- [ ] Cross-unit hand-off events are included in the receiving node's term.
+- [ ] Explicit gates use one `cg_cell` module, with `te` connected at every level and no other logic on clocks.
+- [ ] Wide operators isolated or fed from enabled registers; buses hold; glitchy broadcast signals registered.
+- [ ] No divided clocks, no latches outside `cg_cell`, one edge per domain, non-blocking assignments only.
 - [ ] Ports, register map, reset values and output timing exactly as the spec defines.
-- [ ] One enable assertion per group.
 
 ### 12.2 Anti-patterns
 
@@ -826,16 +1074,19 @@ A naive version of the same spec clocks most of its flops on every cycle:
 | `state <= state_nxt` unconditional | FSM flops ungated | §5.3 |
 | `flag <= (flag & ~clr) \| set` | hidden hold | `if (set \| clr) flag <= set;` |
 | `q <= 0; if (ev) q <= 1;` | always enabled | `if (q \| ev) q <= ev;` |
-| `else q <= '0;` as the last branch | always enabled | hold instead; clear only on its event |
 | 1–2-bit registers with private enables | below width, ungated | pack by event into ≥ 3-bit groups |
 | several `if (cond_i) q[field_i] <= …` in one block | many tiny gates or ungated fields | one group enable + combinational `nxt` (§5.1) |
-| counter enabled by "busy" / "active" | gate opens while the counter holds | enable = counting or clearing; saturate |
-| shift register clocked every cycle of a transfer | wasted gate openings | enable = bit strobe |
-| registered read data loaded every cycle | always enabled | combinational select-gated mux, or load on read |
+| counter enabled by "busy" | gate opens while the counter holds | enable = counting or clearing; saturate |
+| flat design: hundreds of leaf gates on the root clock | many free-running sinks, large idle power | partition into 2–4 levels (§6) |
+| parent term = OR of all leaf enables | late, glitchy, timing failure | registered unit busy/active flag |
+| node term flop clocked by its own gated clock | the node never wakes up | clock the term flop from the parent level |
+| hand-off into a unit whose node may be closed | lost data | include the hand-off event in the receiver's term |
+| intermediate node with 1–2 children | overhead without saving | merge with parent or child |
+| more than 4 levels, or deep levels at tight frequency | enable timing failure, skew | ≤ 4 levels; 3 at tight frequency |
+| synchroniser on a gated clock | missed input edges | root clock only |
 | divided clock `clk_div <= ~clk_div` | new clock domain, CDC | tick enable |
-| `gclk = clk & en` | glitches, untimed | enable inference, or the ICG wrapper |
+| `gclk = clk & en` outside the wrapper | glitches, untimed | `cg_cell`, or enable inference |
 | `default: q <= 'x` / `nxt = 'x` | enable not extractable, sim/synth mismatch | defined value or hold |
-| enable = OR of 10+ terms, or arithmetic | gate timing failure | registered activity flag; precomputed compare |
 | `valid ? data : '0` on internal buses | double toggling | hold the last value |
 | unisolated multiplier / divider | toggles on every operand change | operand registers on start, or AND isolation |
 | reset on every data / storage register | larger flops, reset tree | reset control only, when data is valid-qualified |
