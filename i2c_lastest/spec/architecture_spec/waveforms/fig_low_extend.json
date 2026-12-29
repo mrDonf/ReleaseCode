@@ -1,9 +1,0 @@
-{
-  "signal": [
-    {"name": "Bus", "wave": "02.2....50...2....50.......2....50.2.0..", "data": ["S", "byte 1", "A", "byte 2", "A", "byte 3", "A", "P"]},
-    {"name": "SCL holder", "wave": "z........5...z.....5...2...z............", "data": ["target", "target", "IP"]},
-    {"name": "TEXT time", "wave": "2........4...2.....4...2............2...", "data": ["0", "count", "hold", "count", "hold", "0"]},
-    {"name": "CEXT time", "wave": "2......................4...2.....2......", "data": ["0", "count", "hold", "0"]}
-  ],
-  "config": {"skin": "narrow", "marks": false}
-}

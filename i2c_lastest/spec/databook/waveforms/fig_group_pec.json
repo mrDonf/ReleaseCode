@@ -1,8 +1,0 @@
-{
-  "signal": [
-    {"name": "Bus", "wave": "z2.2...52...52...52...52.2...52...52...52...52.z", "data": ["S", "0xB4", "A", "0x01", "A", "0x80", "A", "PEC 0xDD", "A", "Sr", "0xB6", "A", "0x01", "A", "0x80", "A", "PEC 0x0B", "A", "P"]},
-    {"name": "PEC computed from", "wave": "x..2...................x.2...................x..", "data": ["packet 1", "packet 2"]},
-    {"name": "both devices execute", "wave": "0..............................................1"}
-  ],
-  "config": {"skin": "narrow", "marks": false}
-}
