@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1150" height="560" viewBox="0 0 1150 560">
+<defs><pattern id="hatch" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#000" stroke-width="0.6"/></pattern></defs>
+<rect x="0" y="0" width="1150" height="560" fill="#fff"/>
+<rect x="10.0" y="15.0" width="640.0" height="220.0" rx="0" fill="none" stroke="#000" stroke-width="0.9" stroke-dasharray="4,3"/>
+<text x="16.0" y="28.1" font-family="Arial, Helvetica, sans-serif" font-size="9" text-anchor="start" font-weight="normal" font-style="italic" fill="#000">(a) INTR_STAT event bit i (W1C, set wins over clear)</text>
+<path d="M150,56 L169.0,56 A15.0,15.0 0 0 1 169.0,86 L150,86 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M136.0,63.5 L145.0,63.5" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M150.0,63.5 L144.0,61.0 L144.0,66.0 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="133.0" y="66.5" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">wr_hit[A_INTR_TEST]</text>
+<path d="M136.0,78.5 L145.0,78.5" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M150.0,78.5 L144.0,76.0 L144.0,81.0 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="133.0" y="81.5" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">wdata_masked[i]</text>
+<path d="M270,36 Q280.64,71.0 270,106 Q293.56,106 308,71.0 Q293.56,36 270,36 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M244.0,47.7 L269.0,47.7" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M274.0,47.7 L268.0,45.1 L268.0,50.2 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="241.0" y="50.6" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">hw_ev[i]</text>
+<path d="M184.0,71.0 L268.5,71.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M274.0,71.0 L267.5,68.3 L267.5,73.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M254.0,94.3 L269.0,94.3" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M274.0,94.3 L268.0,91.8 L268.0,96.9 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="251.0" y="97.3" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">{clk_lost, dma_done, fifo_err}</text>
+<path d="M308.0,71.0 L323.0,71.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M330.0,71.0 L322.0,67.6 L322.0,74.4 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="318.0" y="64.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">intr_set[i]</text>
+<path d="M150,130 L169.0,130 A15.0,15.0 0 0 1 169.0,160 L150,160 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M136.0,137.5 L145.0,137.5" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M150.0,137.5 L144.0,135.0 L144.0,140.0 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="133.0" y="140.5" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">wr_hit[A_INTR_STAT]</text>
+<path d="M136.0,152.5 L145.0,152.5" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M150.0,152.5 L144.0,150.0 L144.0,155.0 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="133.0" y="155.5" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">wdata_masked[i]</text>
+<text x="196.0" y="160.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">intr_w1c[i]</text>
+<path d="M340,136.5 L357.0,136.5 A17.0,17.0 0 0 1 357.0,170.5 L340,170.5 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<circle cx="336.8" cy="145.0" r="3.2" fill="#fff" stroke="#000" stroke-width="1.1"/>
+<path d="M184.0,145.0 L328.1,145.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M333.6,145.0 L327.1,142.3 L327.1,147.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M430,116.0 Q440.64,141.0 430,166.0 Q453.56,166.0 468,141.0 Q453.56,116.0 430,116.0 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M330.0,71.0 L400.0,71.0 L400.0,128.5 L428.5,128.5" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M434.0,128.5 L427.5,125.8 L427.5,131.2 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M374.0,153.5 L428.5,153.5" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M434.0,153.5 L427.5,150.8 L427.5,156.2 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<rect x="510.0" y="123.0" width="60.0" height="46.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M510.0,154.0 L518.0,159.0 L510.0,164.0" fill="none" stroke="#000" stroke-width="1.0" stroke-linejoin="miter"/>
+<text x="515.0" y="144.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">D</text>
+<text x="565.0" y="144.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">Q</text>
+<text x="540.0" y="118.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">r_intr_stat[i]</text>
+<text x="528.0" y="164.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">clr</text>
+<path d="M468.0,141.0 L503.0,141.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M510.0,141.0 L502.0,137.6 L502.0,144.4 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M528.0,181.0 L528.0,174.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M528.0,169.0 L525.5,175.0 L530.5,175.0 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="528.0" y="191.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">swrst</text>
+<path d="M570.0,141.0 L600.0,141.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<circle cx="600.0" cy="141.0" r="2.8" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M600.0,141.0 L600.0,205.0 L320.0,205.0 L320.0,162.0 L334.5,162.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M340.0,162.0 L333.5,159.3 L333.5,164.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M600.0,141.0 L616.5,141.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M622.0,141.0 L615.5,138.3 L615.5,143.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="625.0" y="144.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">(c)</text>
+<text x="320.0" y="227.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="italic" fill="#000">flops only on event bits (mask 0xFFFF_FCFC); other bits are always 0</text>
+<rect x="665.0" y="15.0" width="475.0" height="220.0" rx="0" fill="none" stroke="#000" stroke-width="0.9" stroke-dasharray="4,3"/>
+<text x="671.0" y="28.1" font-family="Arial, Helvetica, sans-serif" font-size="9" text-anchor="start" font-weight="normal" font-style="italic" fill="#000">(b) FIFO level bits (thresholds from FIFO_CTRL)</text>
+<rect x="760.0" y="43.0" width="112.0" height="24.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="816.0" y="58.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">min(·, DEPTH−1)</text>
+<path d="M744.0,55.0 L755.0,55.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M760.0,55.0 L754.0,52.5 L754.0,57.5 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="741.0" y="58.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">THR_CMD</text>
+<rect x="900.0" y="43.0" width="74.0" height="24.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="937.0" y="58.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">cmd_lvl ≤</text>
+<path d="M872.0,55.0 L894.5,55.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M900.0,55.0 L893.5,52.3 L893.5,57.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M974.0,55.0 L982.5,55.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M988.0,55.0 L981.5,52.3 L981.5,57.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="991.0" y="58.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">CMD_THR  [0]</text>
+<rect x="760.0" y="87.0" width="112.0" height="24.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="816.0" y="102.2" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">min(·, DEPTH−1)</text>
+<path d="M744.0,99.0 L755.0,99.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M760.0,99.0 L754.0,96.5 L754.0,101.5 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="741.0" y="102.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">THR_CRX</text>
+<rect x="900.0" y="87.0" width="74.0" height="24.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="937.0" y="102.2" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">crx_lvl &gt;</text>
+<path d="M872.0,99.0 L894.5,99.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M900.0,99.0 L893.5,96.3 L893.5,101.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M974.0,99.0 L982.5,99.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M988.0,99.0 L981.5,96.3 L981.5,101.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="991.0" y="102.2" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">CRX_THR  [1]</text>
+<rect x="760.0" y="131.0" width="112.0" height="24.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="816.0" y="146.2" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">min(·, DEPTH−2)</text>
+<path d="M744.0,143.0 L755.0,143.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M760.0,143.0 L754.0,140.5 L754.0,145.5 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="741.0" y="146.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">THR_TRX</text>
+<rect x="900.0" y="131.0" width="74.0" height="24.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="937.0" y="146.2" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">trx_lvl &gt;</text>
+<path d="M872.0,143.0 L894.5,143.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M900.0,143.0 L893.5,140.3 L893.5,145.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M974.0,143.0 L982.5,143.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M988.0,143.0 L981.5,140.3 L981.5,145.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="991.0" y="146.2" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">TRX_THR  [8]</text>
+<rect x="760.0" y="175.0" width="112.0" height="24.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="816.0" y="190.2" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">min(·, DEPTH−1)</text>
+<path d="M744.0,187.0 L755.0,187.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M760.0,187.0 L754.0,184.5 L754.0,189.5 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="741.0" y="190.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">THR_TTX</text>
+<rect x="900.0" y="175.0" width="74.0" height="24.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="937.0" y="190.2" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">ttx_lvl ≤</text>
+<path d="M872.0,187.0 L894.5,187.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M900.0,187.0 L893.5,184.3 L893.5,189.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M974.0,187.0 L982.5,187.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M988.0,187.0 L981.5,184.3 L981.5,189.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="991.0" y="190.2" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">TTX_THR  [9]</text>
+<text x="870.0" y="229.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="italic" fill="#000">lvl_irq: not latched, not W1C</text>
+<rect x="10.0" y="250.0" width="1130.0" height="300.0" rx="0" fill="none" stroke="#000" stroke-width="0.9" stroke-dasharray="4,3"/>
+<text x="16.0" y="263.1" font-family="Arial, Helvetica, sans-serif" font-size="9" text-anchor="start" font-weight="normal" font-style="italic" fill="#000">(c) INTR_STAT, INTR_EN and interrupt lines</text>
+<path d="M200,300 Q210.64,322.0 200,344 Q223.56,344 238,322.0 Q223.56,300 200,300 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M180.0,311.0 L199.0,311.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M204.0,311.0 L198.0,308.5 L198.0,313.5 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="177.0" y="314.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">r_intr_stat[31:0]</text>
+<path d="M180.0,333.0 L199.0,333.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M204.0,333.0 L198.0,330.5 L198.0,335.5 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="177.0" y="336.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">lvl_irq → bit 9, 8, 1, 0</text>
+<path d="M238.0,322.0 L280.0,322.0" fill="none" stroke="#000" stroke-width="2.0" stroke-linejoin="miter"/>
+<circle cx="280.0" cy="322.0" r="2.8" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M280.0,322.0 L280.0,285.5" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M280.0,280.0 L277.3,286.5 L282.7,286.5 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="286.0" y="283.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">intr_stat[31:0] → PRDATA (INTR_STAT)</text>
+<rect x="200.0" y="365.0" width="70.0" height="50.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M200.0,400.0 L208.0,405.0 L200.0,410.0" fill="none" stroke="#000" stroke-width="1.0" stroke-linejoin="miter"/>
+<text x="205.0" y="386.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">D</text>
+<text x="265.0" y="386.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">Q</text>
+<text x="239.0" y="410.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">en</text>
+<text x="235.0" y="360.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">r_intr_en[31:0]</text>
+<path d="M184.0,383.0 L195.0,383.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M200.0,383.0 L194.0,380.5 L194.0,385.5 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="181.0" y="386.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">PWDATA</text>
+<path d="M239.0,429.0 L239.0,420.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M239.0,415.0 L236.5,421.0 L241.5,421.0 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="239.0" y="439.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">wr_hit[A_INTR_EN]</text>
+<path d="M340,311.0 L352.0,311.0 A22.0,22.0 0 0 1 352.0,355.0 L340,355.0 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M280.0,322.0 L340.0,322.0" fill="none" stroke="#000" stroke-width="2.0" stroke-linejoin="miter"/>
+<path d="M270.0,383.0 L320.0,383.0 L320.0,344.0 L340.0,344.0" fill="none" stroke="#000" stroke-width="2.0" stroke-linejoin="miter"/>
+<path d="M374.0,333.0 L430.0,333.0 L430.0,512.0" fill="none" stroke="#000" stroke-width="2.0" stroke-linejoin="miter"/>
+<circle cx="430.0" cy="333.0" r="2.8" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="380.0" y="326.0" font-family="Consolas, 'Courier New', monospace" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">intr_pend[31:0]</text>
+<path d="M430.0,333.0 L560.0,333.0" fill="none" stroke="#000" stroke-width="2.0" stroke-linejoin="miter"/>
+<text x="500.0" y="326.8" font-family="Consolas, 'Courier New', monospace" font-size="8" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">[31:0]</text>
+<path d="M560,318.0 Q570.64,333.0 560,348.0 Q583.56,348.0 598,333.0 Q583.56,318.0 560,318.0 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="576.0" y="336.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">|</text>
+<rect x="650.0" y="315.0" width="44.0" height="50.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M650.0,350.0 L658.0,355.0 L650.0,360.0" fill="none" stroke="#000" stroke-width="1.0" stroke-linejoin="miter"/>
+<text x="655.0" y="336.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">D</text>
+<text x="689.0" y="336.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">Q</text>
+<text x="672.0" y="310.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000"></text>
+<path d="M598.0,333.0 L643.0,333.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M650.0,333.0 L642.0,329.6 L642.0,336.4 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M694.0,333.0 L712.5,333.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M718.0,333.0 L711.5,330.3 L711.5,335.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="721.0" y="336.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">irq_o</text>
+<circle cx="430.0" cy="393.0" r="2.8" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M430.0,393.0 L560.0,393.0" fill="none" stroke="#000" stroke-width="2.0" stroke-linejoin="miter"/>
+<text x="440.0" y="386.8" font-family="Consolas, 'Courier New', monospace" font-size="8" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">[7:0]</text>
+<path d="M560,378.0 Q570.64,393.0 560,408.0 Q583.56,408.0 598,393.0 Q583.56,378.0 560,378.0 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="576.0" y="396.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">|</text>
+<rect x="650.0" y="375.0" width="44.0" height="50.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M650.0,410.0 L658.0,415.0 L650.0,420.0" fill="none" stroke="#000" stroke-width="1.0" stroke-linejoin="miter"/>
+<text x="655.0" y="396.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">D</text>
+<text x="689.0" y="396.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">Q</text>
+<text x="672.0" y="370.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000"></text>
+<path d="M598.0,393.0 L643.0,393.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M650.0,393.0 L642.0,389.6 L642.0,396.4 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M694.0,393.0 L712.5,393.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M718.0,393.0 L711.5,390.3 L711.5,395.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="721.0" y="396.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">irq_ctrl_o</text>
+<circle cx="430.0" cy="453.0" r="2.8" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M430.0,453.0 L560.0,453.0" fill="none" stroke="#000" stroke-width="2.0" stroke-linejoin="miter"/>
+<text x="440.0" y="446.8" font-family="Consolas, 'Courier New', monospace" font-size="8" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">[15:8], 22, 23, 26, 27, 31</text>
+<path d="M560,438.0 Q570.64,453.0 560,468.0 Q583.56,468.0 598,453.0 Q583.56,438.0 560,438.0 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="576.0" y="456.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">|</text>
+<rect x="650.0" y="435.0" width="44.0" height="50.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M650.0,470.0 L658.0,475.0 L650.0,480.0" fill="none" stroke="#000" stroke-width="1.0" stroke-linejoin="miter"/>
+<text x="655.0" y="456.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">D</text>
+<text x="689.0" y="456.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">Q</text>
+<text x="672.0" y="430.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000"></text>
+<path d="M598.0,453.0 L643.0,453.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M650.0,453.0 L642.0,449.6 L642.0,456.4 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M694.0,453.0 L712.5,453.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M718.0,453.0 L711.5,450.3 L711.5,455.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="721.0" y="456.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">irq_tgt_o</text>
+<path d="M430.0,513.0 L560.0,513.0" fill="none" stroke="#000" stroke-width="2.0" stroke-linejoin="miter"/>
+<text x="440.0" y="506.8" font-family="Consolas, 'Courier New', monospace" font-size="8" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">[20:16], 24, 25, 28–30</text>
+<path d="M560,498.0 Q570.64,513.0 560,528.0 Q583.56,528.0 598,513.0 Q583.56,498.0 560,498.0 Z" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<text x="576.0" y="516.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">|</text>
+<rect x="650.0" y="495.0" width="44.0" height="50.0" rx="0" fill="#fff" stroke="#000" stroke-width="1.3"/>
+<path d="M650.0,530.0 L658.0,535.0 L650.0,540.0" fill="none" stroke="#000" stroke-width="1.0" stroke-linejoin="miter"/>
+<text x="655.0" y="516.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">D</text>
+<text x="689.0" y="516.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">Q</text>
+<text x="672.0" y="490.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000"></text>
+<path d="M598.0,513.0 L643.0,513.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M650.0,513.0 L642.0,509.6 L642.0,516.4 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<path d="M694.0,513.0 L712.5,513.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
+<path d="M718.0,513.0 L711.5,510.3 L711.5,515.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
+<text x="721.0" y="516.3" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="start" font-weight="normal" font-style="normal" fill="#000">irq_err_o</text>
+<text x="960.0" y="487.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="italic" fill="#000">SMB_APIN.ALERT &amp; SMB_APIN.IE: also ORed into irq_o and</text>
+<text x="960.0" y="501.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="italic" fill="#000">irq_ctrl_o; not in INTR_STAT</text>
+<text x="960.0" y="515.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="italic" fill="#000">DMA_DONE (bit 21): also ORed into irq_ctrl_o when the channel with DONE = 1</text>
+<text x="960.0" y="529.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="italic" fill="#000">serves CMD or CRX, into irq_tgt_o when that channel</text>
+<text x="960.0" y="543.0" font-family="Arial, Helvetica, sans-serif" font-size="8.5" text-anchor="middle" font-weight="normal" font-style="italic" fill="#000">serves TTX or TRX</text>
+</svg>

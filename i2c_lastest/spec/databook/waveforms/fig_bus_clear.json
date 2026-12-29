@@ -1,0 +1,13 @@
+{
+  "signal": [
+    {"node": ".A..........B"},
+    {"name": "SCL", "wave": "hnnnnnnnnnnh."},
+    {"name": "SDA", "wave": "0...1.....01.", "phase": -0.25},
+    {"name": "SDA driver", "wave": "5...z.....2z.", "phase": -0.25, "data": ["stuck target", "IP"]},
+    {"name": "STATUS.BUSCLR_ACTIVE", "wave": "01..........0"},
+    {"name": "INTR_STAT.BUSCLR_DONE", "wave": "0...........1"}
+  ],
+  "edge": ["A-A write CTRL.BUSCLR = 1", "B-B BUSCLR_DONE"],
+  "head": {"tock": "​ 1 2 3 4 5 6 7 8 9 ​ ​ ​ _"},
+  "config": {"hscale": 1, "marks": false}
+}

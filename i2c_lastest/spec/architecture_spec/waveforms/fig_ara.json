@@ -1,0 +1,12 @@
+{
+  "signal": [
+    {"node": ".........................B..."},
+    {"name": "SMB_ALERT.REQ", "wave": "01.......................0..."},
+    {"name": "Bus", "wave": "z....2.2.......55.......22.z.", "data": ["S", "ARA + R = 0x19", "A", "{0x3A, 0} = 0x74", "N", "P"]},
+    {"name": "target (IP)", "wave": "2......2.......22.......24...", "data": ["", "address received", "", "IP address sent", "", "wait"]},
+    {"name": "INTR_STAT.ARA_DONE", "wave": "0........................1..."},
+    {"node": ".........................D..."}
+  ],
+  "edge": ["B-D", "B-B NACK: clear REQ"],
+  "config": {"skin": "narrow", "marks": false}
+}

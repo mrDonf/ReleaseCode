@@ -1,0 +1,12 @@
+{
+  "signal": [
+    {"node": ".A...................B.", "phase": -0.25},
+    {"name": "SCL", "wave": "h.nnnnnnnnnnnnnnnnnnnh."},
+    {"name": "SDA", "wave": "10==================01.", "phase": -0.25, "node": ".C...................D.", "data": ["A6", "A5", "A4", "A3", "A2", "A1", "A0", "R/W", "ACK", "D7", "D6", "D5", "D4", "D3", "D2", "D1", "D0", "ACK"]},
+    {"name": "Driver", "wave": "z2........52.......52z.", "phase": -0.25, "data": ["Controller", "T", "Controller", "T", ""]},
+    {"node": "..E.......FG.......H", "phase": -0.25}
+  ],
+  "edge": ["A-C", "B-D", "A-A START", "B-B STOP", "E<->F address byte = 7-bit address + R/W", "G<->H data byte, MSB first"],
+  "head": {"tock": "​ ​ 1 2 3 4 5 6 7 8 9 1 2 3 4 5 6 7 8 9 ​ ​ ​ _"},
+  "config": {"hscale": 1, "marks": false}
+}

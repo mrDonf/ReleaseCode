@@ -1,0 +1,17 @@
+{
+  "signal": [
+    {"node": ".........A....B.........C.D........."},
+    {"name": "PCLK", "wave": "p..................................."},
+    {"name": "write CTRL.SWRST", "wave": "0.10................................"},
+    {"name": "CTRL.SWRST (read)", "wave": "0..1......................0........."},
+    {"name": "PCLK-side reset", "wave": "0.............1...........0........."},
+    {"name": "CMD write position", "wave": "2..............2....................", "data": ["5", "0"]},
+    {"name": "I2C_CLK", "wave": "p...........", "period": 3},
+    {"name": "I2C_CLK-side reset", "wave": "0........1..............0..........."},
+    {"name": "CMD read position", "wave": "2...........2.......................", "data": ["3", "0"]},
+    {"name": "scl_oe_o", "wave": "1...........0......................."},
+    {"node": ".........E....F.........G.H........."}
+  ],
+  "edge": ["A-E", "B-F", "C-G", "D-H", "A-A I2C in", "B-B PCLK in", "C-C I2C out", "H-H PCLK out"],
+  "config": {"skin": "narrow", "marks": false}
+}

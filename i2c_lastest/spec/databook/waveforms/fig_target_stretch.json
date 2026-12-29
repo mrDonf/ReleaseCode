@@ -1,0 +1,14 @@
+{
+  "signal": [
+    {"node": "......A...........B"},
+    {"name": "SCL (bus)", "wave": "1.0.1.0...........1.0..."},
+    {"name": "SDA (bus)", "wave": "2..5...1.....5..........", "data": ["R/W = 1", "ACK", "D7"]},
+    {"name": "scl_oe (target)", "wave": "0.....1...........0....."},
+    {"name": "STATUS.TGT_HOLD", "wave": "0.....1...........0....."},
+    {"name": "INTR_STAT.TX_REQ", "wave": "0......1...0............"},
+    {"name": "APB writes TTXDATA", "wave": "0...........10.........."},
+    {"node": "......C......E....D"}
+  ],
+  "edge": ["A-C", "B-D", "A-A end of 9th clock", "B-B target releases SCL", "C<->E wait for software", "E<->D TSU_DAT"],
+  "config": {"skin": "narrow", "marks": false}
+}

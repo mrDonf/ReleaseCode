@@ -1,0 +1,11 @@
+{
+  "signal": [
+    {"name": "dft_test_mode_i", "wave": "01.........................."},
+    {"name": "dft_scan_en_i", "wave": "0.1.......0.......1........."},
+    {"name": "PCLK / I2C_CLK", "wave": "l..nnnnnnl...nnl...nnnnnnnnl"},
+    {"name": "Phase", "wave": "z..2.....z..4...z..2.......z", "data": ["shift in", "capture", "shift out"]},
+    {"name": "scl_oe_o, sda_oe_o", "wave": "0..........................."},
+    {"name": "TE of every ICG", "wave": "0.1.......0.......1........."}
+  ],
+  "config": {"skin": "narrow", "marks": false}
+}

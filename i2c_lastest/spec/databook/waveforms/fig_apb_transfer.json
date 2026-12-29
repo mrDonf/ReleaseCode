@@ -1,0 +1,18 @@
+{
+  "signal": [
+    {"node": "...A...B"},
+    {"name": "PCLK", "wave": "p......."},
+    {"name": "PADDR", "wave": "x2.x2..x", "data": ["0x01C (CMD)", "0x004 (STATUS)"]},
+    {"name": "PWRITE", "wave": "x1.x0..x"},
+    {"name": "PSEL", "wave": "01.01..0"},
+    {"name": "PENABLE", "wave": "0.10.1.0"},
+    {"name": "PWDATA", "wave": "x2.x....", "data": ["command"]},
+    {"name": "PREADY", "wave": "x.1x.01x"},
+    {"name": "PRDATA", "wave": "x.....2x", "data": ["status"]},
+    {},
+    {"name": "Phase", "wave": "22222422", "data": ["IDLE", "SETUP", "ACCESS", "IDLE", "SETUP", "wait", "ACCESS", "IDLE"]},
+    {"node": "...C...D"}
+  ],
+  "edge": ["A-C", "B-D", "A-A write done", "B-B read done"],
+  "config": {"hscale": 2}
+}

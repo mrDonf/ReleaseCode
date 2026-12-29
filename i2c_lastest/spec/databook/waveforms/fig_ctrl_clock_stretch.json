@@ -1,0 +1,12 @@
+{
+  "signal": [
+    {"node": "..........A.......B"},
+    {"name": "scl_oe (controller)", "wave": "1.........0.............1....."},
+    {"name": "scl_oe (target)", "wave": "0.1...............0..........."},
+    {"name": "SCL (bus)", "wave": "0.................1.....0....."},
+    {"name": "Controller phase", "wave": "2.........4.......2.....2.....", "data": ["LOW", "WAIT_HIGH", "HIGH", "LOW"]},
+    {"node": "C.........D.......E.....F"}
+  ],
+  "edge": ["A-D", "B-E", "A-A controller releases SCL", "B-B target releases SCL", "C<->D SCL_LOW", "D<->E wait for SCL high", "E<->F SCL_HIGH"],
+  "config": {"skin": "narrow", "marks": false}
+}

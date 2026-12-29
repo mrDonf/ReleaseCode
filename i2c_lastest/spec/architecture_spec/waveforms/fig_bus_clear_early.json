@@ -1,0 +1,14 @@
+{
+  "signal": [
+    {"node": ".................A.....B..."},
+    {"name": "SCL", "wave": "1..0.1.0.1.0.1.0.1.0.1....."},
+    {"name": "SDA", "wave": "0...............1...0..1..."},
+    {"name": "SDA driver", "wave": "5...............z...2..z...", "data": ["stuck target", "IP"]},
+    {"name": "Pulse", "wave": "x..2...2...2...2...2...x...", "data": ["1", "2", "3", "4", "STOP"]},
+    {"name": "CTRL.BUSCLR", "wave": "01......................0.."},
+    {"name": "INTR_STAT.BUSCLR_DONE", "wave": "0.......................1.."},
+    {"node": ".................C.....D..."}
+  ],
+  "edge": ["A-C", "B-D", "A-A SDA = 1", "B-B STOP"],
+  "config": {"skin": "narrow", "marks": false}
+}

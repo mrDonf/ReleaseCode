@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="928" height="66" viewBox="0 0 928 66" font-family="Arial, Helvetica, 'Liberation Sans', sans-serif">
+<title>SF_CECNT bit assignments</title>
+<rect x="0" y="0" width="928" height="66" fill="#ffffff"/>
+<rect x="16" y="22.0" width="420" height="36" fill="#e3e3e3" stroke="#000000" stroke-width="1"/>
+<line x1="408" y1="22.0" x2="408" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="408" y1="54" x2="408" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="380" y1="22.0" x2="380" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="380" y1="54" x2="380" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="352" y1="22.0" x2="352" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="352" y1="54" x2="352" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="324" y1="22.0" x2="324" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="324" y1="54" x2="324" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="296" y1="22.0" x2="296" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="296" y1="54" x2="296" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="268" y1="22.0" x2="268" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="268" y1="54" x2="268" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="240" y1="22.0" x2="240" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="240" y1="54" x2="240" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="212" y1="22.0" x2="212" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="212" y1="54" x2="212" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="184" y1="22.0" x2="184" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="184" y1="54" x2="184" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="156" y1="22.0" x2="156" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="156" y1="54" x2="156" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="128" y1="22.0" x2="128" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="128" y1="54" x2="128" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="100" y1="22.0" x2="100" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="100" y1="54" x2="100" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="72" y1="22.0" x2="72" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="72" y1="54" x2="72" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="44" y1="22.0" x2="44" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="44" y1="54" x2="44" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<text x="30.0" y="18.0" font-size="10" text-anchor="middle" fill="#222222">31</text>
+<text x="422.0" y="18.0" font-size="10" text-anchor="middle" fill="#222222">17</text>
+<text x="226.0" y="40.0" font-size="12" text-anchor="middle" dominant-baseline="central" fill="#555555">RES0</text>
+<rect x="436" y="22.0" width="28" height="36" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="450.0" y="18.0" font-size="10" text-anchor="middle" fill="#222222">16</text>
+<text x="450.0" y="40.0" font-size="10" text-anchor="middle" dominant-baseline="central" fill="#000000">CLR</text>
+<rect x="464" y="22.0" width="224" height="36" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<line x1="660" y1="22.0" x2="660" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="660" y1="54" x2="660" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="632" y1="22.0" x2="632" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="632" y1="54" x2="632" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="604" y1="22.0" x2="604" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="604" y1="54" x2="604" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="576" y1="22.0" x2="576" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="576" y1="54" x2="576" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="548" y1="22.0" x2="548" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="548" y1="54" x2="548" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="520" y1="22.0" x2="520" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="520" y1="54" x2="520" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="492" y1="22.0" x2="492" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="492" y1="54" x2="492" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<text x="478.0" y="18.0" font-size="10" text-anchor="middle" fill="#222222">15</text>
+<text x="674.0" y="18.0" font-size="10" text-anchor="middle" fill="#222222">8</text>
+<text x="576.0" y="40.0" font-size="12" text-anchor="middle" dominant-baseline="central" fill="#000000">THR</text>
+<rect x="688" y="22.0" width="224" height="36" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<line x1="884" y1="22.0" x2="884" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="884" y1="54" x2="884" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="856" y1="22.0" x2="856" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="856" y1="54" x2="856" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="828" y1="22.0" x2="828" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="828" y1="54" x2="828" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="800" y1="22.0" x2="800" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="800" y1="54" x2="800" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="772" y1="22.0" x2="772" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="772" y1="54" x2="772" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="744" y1="22.0" x2="744" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="744" y1="54" x2="744" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="716" y1="22.0" x2="716" y2="26.0" stroke="#7a7a7a" stroke-width="1"/>
+<line x1="716" y1="54" x2="716" y2="58" stroke="#7a7a7a" stroke-width="1"/>
+<text x="702.0" y="18.0" font-size="10" text-anchor="middle" fill="#222222">7</text>
+<text x="898.0" y="18.0" font-size="10" text-anchor="middle" fill="#222222">0</text>
+<text x="800.0" y="40.0" font-size="12" text-anchor="middle" dominant-baseline="central" fill="#000000">CNT</text>
+</svg>

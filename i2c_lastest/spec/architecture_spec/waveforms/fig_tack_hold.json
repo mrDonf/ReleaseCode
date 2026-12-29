@@ -1,0 +1,17 @@
+{
+  "signal": [
+    {"node": "........A.........B..C..D..."},
+    {"name": "SCL (bus)", "wave": "0.1.0.1.0............1..0..."},
+    {"name": "SDA (bus)", "wave": "1....0...1........0......1.."},
+    {"name": "Bit", "wave": "2....2...4........5......2..", "data": ["D1", "D0", "wait for decision", "ACK", ""]},
+    {"name": "scl_oe (target)", "wave": "0........1...........0......"},
+    {"name": "sda_oe (target)", "wave": "0.................1......0.."},
+    {"name": "TACK.HOLD", "wave": "0........1......0..........."},
+    {"name": "INTR_STAT.TACK_REQ", "wave": "0.........1..0.............."},
+    {"name": "APB", "wave": "z..........2.z.2.z..........", "data": ["read", "write"]},
+    {"name": "write TRX", "wave": "0.................10........"},
+    {"node": "........E.........F..G..H..."}
+  ],
+  "edge": ["A-E", "B-F", "C-G", "D-H", "A-A end of bit 8", "B-B ACK", "C-C release", "D-D pulse 9 end", "F<->G TSU_DAT"],
+  "config": {"skin": "narrow", "marks": false}
+}

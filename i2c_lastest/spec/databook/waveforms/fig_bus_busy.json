@@ -1,0 +1,12 @@
+{
+  "signal": [
+    {"node": "...A......B..."},
+    {"name": "SCL", "wave": "0.1.........0."},
+    {"name": "SDA", "wave": "0..1......0..."},
+    {"name": "STATUS.BUS_BUSY", "wave": "1..0......1..."},
+    {"name": "Bus state seen by IP", "wave": "2..4....2.2...", "data": ["busy", "tBUF count", "free", "busy"]},
+    {"node": "...C....D.E..."}
+  ],
+  "edge": ["A-C", "B-E", "A-A STOP", "B-B START sent by IP", "C<->D TIM_STO.TBUF"],
+  "config": {"hscale": 1, "marks": false}
+}
