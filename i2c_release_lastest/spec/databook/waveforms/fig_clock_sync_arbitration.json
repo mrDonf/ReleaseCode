@@ -1,0 +1,13 @@
+{
+  "signal": [
+    {"node": "........A...........B"},
+    ["SCL", {"name": "C1 out", "wave": "0...1.......0...1..........."}, {"name": "C2 out", "wave": "0.......1...0.......1...0..."}, {"name": "on the bus", "wave": "0.......1...0.......1...0..."}],
+    {"node": "............C.......D...E"},
+    {"node": "................................P", "period": 0.5},
+    {"node": "............................................Q", "period": 0.5},
+    ["SDA", {"name": "C1 out", "wave": "1..........................."}, {"name": "C2 out", "wave": "1............0.............."}, {"name": "on the bus", "wave": "1............0.............."}],
+    {"node": "........G...........H"}
+  ],
+  "edge": ["A-G", "B-H", "A-A both send 1", "B-B C1 sends 1 but reads 0: C1 loses", "C<->D", "D<->E", "P-P common low = longest low", "Q-Q common high = shortest high"],
+  "config": {"skin": "narrow", "marks": false}
+}

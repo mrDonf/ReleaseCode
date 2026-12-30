@@ -1,0 +1,11 @@
+{
+  "signal": [
+    {"node": ".A...B.", "phase": -0.25},
+    {"name": "SCL", "wave": "h.nnnh."},
+    {"name": "SDA", "wave": "1010.1.", "phase": -0.25, "node": ".C...D."},
+    {"node": "....EFGHI", "period": 0.5},
+    {"node": ".........P.Q.R.S", "period": 0.25}
+  ],
+  "edge": ["A-C", "B-D", "A-A START (S)", "B-B STOP (P)", "E<->F", "F<->G", "G<->H", "H<->I", "P-P may change", "Q-Q stable", "R-R may change", "S-S stable"],
+  "config": {"hscale": 3, "marks": false}
+}

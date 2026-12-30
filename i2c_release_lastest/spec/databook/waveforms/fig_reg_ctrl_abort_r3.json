@@ -1,0 +1,23 @@
+{
+  "signal": [
+    {"node": "...A......B..C."},
+    {"name": "PCLK", "wave": "p..........|..."},
+    {"name": "PSEL", "wave": "01.0....1.0|..."},
+    {"name": "PENABLE", "wave": "0.10.....10|..."},
+    {"name": "PWRITE", "wave": "x1.x....0.x|..."},
+    {"name": "PADDR", "wave": "x2.x....2.x|...", "data": ["CTRL", "CTRL"]},
+    {"name": "PWDATA", "wave": "x2.x.......|...", "data": ["config | ABORT"]},
+    {"name": "PREADY", "wave": "1..........|..."},
+    {"name": "PRDATA[16]", "wave": "x........1x|..."},
+    {},
+    {"name": "STATUS.CFG_BUSY", "wave": "0..1...0...|..."},
+    {"name": "CTRL.ABORT", "wave": "0..1.......|.0."},
+    {"name": "CMD_LVL", "wave": "2.....2....|...", "data": ["3", "0"]},
+    {"name": "CSTAT.USER_ABORT", "wave": "0......1...|..."},
+    {"name": "controller", "wave": "2....2.....|.2.", "data": ["byte transfer", "finish byte, ACK, send STOP", "free"]},
+    {"name": "INTR_STAT.CMPL", "wave": "0..........|.1."},
+    {"node": "...D......E..F."}
+  ],
+  "edge": ["A-D", "B-E", "C-F", "A-A A: write ABORT", "B-B B: read CTRL", "C-C C: abort done"],
+  "config": {"hscale": 2}
+}

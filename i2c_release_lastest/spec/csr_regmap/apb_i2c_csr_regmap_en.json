@@ -1,0 +1,4395 @@
+{
+  "block": {
+    "name": "apb_i2c",
+    "long_name": "I2C Controller/Target",
+    "chapter": 1,
+    "register_width": 32,
+    "reserved_fill": "RES0",
+    "language": "en",
+    "default_notes": false,
+    "notes": [
+      "The IP occupies a 4 KB region. The registers are at offsets `0x000` – `0x0E4`, `0x0F8` – `0x0FC` and `0x100` – `0x13C`. An access to any other offset returns `PSLVERR`: a write is ignored and a read returns 0.",
+      "All registers are 32 bits wide and word-aligned; `PADDR[1:0]` is ignored.",
+      "Bits marked RES0 read as 0, and writes to them are ignored.",
+      "A write to an RO field has no effect. A read of a WO field returns 0. Neither case returns an error.",
+      "W1C: writing 1 clears the bit, writing 0 has no effect. If hardware sets the bit in the same cycle, the bit stays 1. W1SC: writing 1 issues a command, and hardware clears the bit.",
+      "Byte strobes: in RW, W1C and W1SC fields, only the byte lanes with `PSTRB` = 1 are affected. `CMD` and `TTXDATA` accept a write when `PSTRB` is not 0 and take a byte lane without a strobe as 0. `DMA_CTRL`, `DMA_BLK`, `DMA1_CTRL` and `DMA1_BLK` are updated only when `PSTRB[0]` = 1. A register with a different rule, such as `TACK` and `SF_KEY`, states it in its description."
+    ]
+  },
+  "registers": [
+    {
+      "name": "CTRL",
+      "long_name": "Control Register",
+      "offset": "0x000",
+      "purpose": "Enables and disables the IP, selects the controller and target roles, selects how the controller opens a transaction, and accepts one-shot commands: FIFO flush, transfer abort, bus clear and soft reset.",
+      "usage_constraints": [
+        "The register holds both configuration bits (bits [4:0]) and W1SC command bits. To issue a command, write the current configuration value together with the command bit. Do not use read-modify-write.",
+        "Each bit group is updated only when its byte lane has `PSTRB` = 1: bits [4:0] need `PSTRB[0]`, bits [11:8] need `PSTRB[1]`, bits [18:16] need `PSTRB[2]` and bit [31] needs `PSTRB[3]`.",
+        "Clearing `EN` while the controller owns the bus releases the bus immediately without a STOP. Use this only for error recovery. To stop a transfer cleanly, use `ABORT`.",
+        "With `ASYNC_CLK` = 1, `CTRL` crosses the clock boundary: a further write while `STATUS.CFG_BUSY` = 1 is stalled with `PREADY` = 0."
+      ],
+      "fields": [
+        {
+          "name": "SWRST",
+          "bits": "[31]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": [
+            "Soft reset. Writing 1 resets both clock domains, the `I2C_CLK` side first: SCL and SDA are released, the FSMs return to their reset state, the four FIFOs are emptied, all event bits of `INTR_STAT`, `CSTAT`, `TSTAT`, `CXFER`, `TXFER`, `PEC_STAT`, `WAKE_STAT`, `STATUS.CMD_LOCKED`, `ARP_STAT.AR` and the events of `ARP_STAT`, `SMB_ALERT.REQ`, `SMB_APIN.ALERT`, the hold state of `TACK`, and `EN`, `DONE`, `DENY`, `END` of both DMA channels are cleared, and `CTRL.EN`, `CTRL_EN`, `TGT_EN`, `ABORT`, `BUSCLR`, `SMBRST` return to 0. Configuration is retained.",
+            "The bit reads as 1 until the reset is complete, after a few cycles of each clock; software waits until it reads as 0. Until then every write is stalled with `PREADY` = 0, except writes to `CLKMON`. `HS_EN` and `STARTBYTE_EN` take the values written in the same access.",
+            "With `ASYNC_CLK` = 0, the reset completes in one `PCLK` cycle and the bit always reads as 0."
+          ]
+        },
+        {
+          "name": "SMBRST",
+          "bits": "[18]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": [
+            "SMBus reset. Write 1 to hold SCL low for `RECOV.RSTLOW` × 256 cycles, long enough for every SMBus device on the bus to reset its interface, and then send a STOP. The bit reads as 1 while the operation runs and clears itself when it completes; `INTR_STAT.BUSCLR_DONE` is then set.",
+            "The command is accepted only when `EN` = `CTRL_EN` = 1 and the controller does not own the bus. Otherwise the bit clears immediately. A START command that waits for a free bus is kept, as with `BUSCLR`.",
+            "`ABORT` stops an SMBus reset that is running. Do not write `ABORT` and `SMBRST` in the same access."
+          ]
+        },
+        {
+          "name": "BUSCLR",
+          "bits": "[17]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": [
+            "Bus clear. Write 1 to free the bus when a target holds SDA low: the controller sends nine SCL pulses followed by a STOP. Use it only when the bus is known to be stuck: on a working bus, these pulses destroy the transaction of another controller. The bit reads as 1 while the bus clear runs, including the SMBus reset that hardware adds when `RECOV.BC_RST` = 1 and SDA is still low, and clears itself when everything has completed; `INTR_STAT.BUSCLR_DONE` is then set.",
+            "The command is accepted only when `EN` = `CTRL_EN` = 1 and the controller does not own the bus. Otherwise the bit clears immediately and nothing happens on the bus. A START command that waits for a free bus does not prevent the bus clear: it is kept and sent afterwards.",
+            "`ABORT` stops a bus clear that is running. Do not write `ABORT` and `BUSCLR` in the same access."
+          ]
+        },
+        {
+          "name": "ABORT",
+          "bits": "[16]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": [
+            "Controller transfer abort. Write 1 to request an abort. The CMD FIFO is flushed, `CSTAT.USER_ABORT` is set, and `EN` of the DMA channel with `SEL` = CMD is cleared. With `RECOV.CMD_LOCK` = 1, the CMD FIFO is locked.",
+            "If the controller owns the bus, it completes the current byte, sends a STOP and then sets `INTR_STAT.CMPL`; the bit reads as 1 until then. If the controller does not own the bus, the bit clears immediately and no event occurs.",
+            "If a bus clear or an SMBus reset is running, SCL and SDA are released at once; `INTR_STAT.BUSCLR_DONE` and `CSTAT.BC_FAIL` are set."
+          ]
+        },
+        {
+          "name": "TRX_FLUSH",
+          "bits": "[11]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": "TRX FIFO flush. Writing 1 empties the TRX FIFO. Reads as 0."
+        },
+        {
+          "name": "TTX_FLUSH",
+          "bits": "[10]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": "TTX FIFO flush. Writing 1 empties the TTX FIFO. Use only when the target is not acting as target-transmitter. Reads as 0."
+        },
+        {
+          "name": "CRX_FLUSH",
+          "bits": "[9]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": "CRX FIFO flush. Writing 1 empties the CRX FIFO. Reads as 0."
+        },
+        {
+          "name": "CMD_FLUSH",
+          "bits": "[8]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": "CMD FIFO flush. Writing 1 empties the CMD FIFO, and unlocks it if `STATUS.CMD_LOCKED` = 1. A START command that waits for the bus (`STATUS.CTRL_WAIT` = 1) is cancelled as well, without any event. Stop the writer of the commands first (CPU, and the DMA channel with `SEL` = CMD): this bit does not disable the DMA channel. Use only when `STATUS.CTRL_ACTIVE` = 0; to stop a transfer that is running on the bus, use `ABORT`. Reads as 0."
+        },
+        {
+          "name": "STARTBYTE_EN",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "START byte. Ignored when `HS_EN` = 1.",
+          "values": {
+            "0": "The controller opens a transaction with a normal START.",
+            "1": "On every new START, the controller sends `S 0000_0001 Ā Sr` before the address byte."
+          }
+        },
+        {
+          "name": "HS_EN",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Controller Hs-mode.",
+          "values": {
+            "0": "The controller uses F/S-mode.",
+            "1": "On every new START, the controller sends the controller code `0000_1` + `HSCFG.MCODE` in F/S-mode, then a Repeated START, and runs in Hs-mode until the STOP."
+          }
+        },
+        {
+          "name": "TGT_EN",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Target enable. Sampled at every START (S or Sr). If the bit is cleared during a transaction, the target completes that transaction before it stops responding. This is the safe way to disable the target on a running bus.",
+          "values": {
+            "0": "The target does not respond to any address.",
+            "1": "The target responds to the addresses configured in `TADDR` and `TCFG`."
+          }
+        },
+        {
+          "name": "CTRL_EN",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Controller enable. Clearing the bit while the controller owns the bus, or while a START command waits for a free bus, acts as `ABORT`. Clearing it while the controller is idle keeps the commands in the CMD FIFO.",
+          "values": {
+            "0": "Controller disabled.",
+            "1": "The controller fetches and executes commands from the CMD FIFO."
+          }
+        },
+        {
+          "name": "EN",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "IP enable.",
+          "values": {
+            "0": "IP disabled. The FSMs are held in reset, SCL and SDA are released, the bus monitor stops and the bus state returns to F/S-mode. FIFO contents and registers are retained. Locked registers are writable.",
+            "1": "IP enabled. The bus monitor starts observing the bus; `STATUS.BUS_BUSY` = 1 until the IP detects a STOP, or detects SCL = SDA = 1 continuously for `BUSIDLE.IDLE_VAL` cycles."
+          }
+        }
+      ]
+    },
+    {
+      "name": "STATUS",
+      "long_name": "Status Register",
+      "offset": "0x004",
+      "purpose": "Reports the current state of the bus, the controller, the target and the four FIFOs.",
+      "usage_constraints": "The value changes continuously with bus activity; each read is a snapshot. Writes are ignored.",
+      "attributes": "The reset value corresponds to four empty FIFOs.",
+      "fields": [
+        {
+          "name": "CTRL_WAIT",
+          "bits": "[20]",
+          "access": "RO",
+          "reset": "0",
+          "description": "A START command has left the CMD FIFO and waits for the bus. 1 from the moment the controller accepts the command until the START appears on the bus, also while a bus clear or an SMBus reset comes in between. Drop this command with `CTRL.CMD_FLUSH` or `CTRL.ABORT`. When the wait ends because of `RECOV.BFT` or `ABORT`, the bit returns to 0 only after the cause can be read in `CSTAT`. To conclude that the controller is idle, also check `CTRL_ACTIVE` = 0 and `CMD_EMPTY` = 1, and read `STATUS` twice."
+        },
+        {
+          "name": "CMD_LOCKED",
+          "bits": "[19]",
+          "access": "RO",
+          "reset": "0",
+          "description": "The CMD FIFO is locked after an abort. Can be 1 only when `RECOV.CMD_LOCK` = 1. While locked, every entry written to `CMD` is accepted without an error and discarded, and causes no bus activity. Unlock with `CTRL.CMD_FLUSH` = 1; a soft reset also unlocks it."
+        },
+        {
+          "name": "CFG_BUSY",
+          "bits": "[18]",
+          "access": "RO",
+          "reset": 0,
+          "description": "A register write is being transferred to the `I2C_CLK` domain. Always 0 when `ASYNC_CLK` = 0. While this bit is 1, every write is stalled with `PREADY` = 0, except writes to registers that belong to the `PCLK` domain only. The wait is bounded by `CLKMON.LIM`. The background check of `CLKMON.BG_EN` does not set this bit."
+        },
+        {
+          "name": "SMBRST_ACTIVE",
+          "bits": "[17]",
+          "access": "RO",
+          "reset": 0,
+          "description": "SMBus reset in progress (SCL held low, then a STOP), started by `CTRL.SMBRST`, or by hardware after a failed bus clear when `RECOV.BC_RST` = 1."
+        },
+        {
+          "name": "TRX_EMPTY",
+          "bits": "[15]",
+          "access": "RO",
+          "reset": 1,
+          "description": "TRX FIFO empty. 1 when the TRX FIFO holds no entry."
+        },
+        {
+          "name": "TRX_FULL",
+          "bits": "[14]",
+          "access": "RO",
+          "reset": 0,
+          "description": "TRX FIFO full. 1 when the TRX FIFO holds `TFIFO_DEPTH` entries."
+        },
+        {
+          "name": "TTX_EMPTY",
+          "bits": "[13]",
+          "access": "RO",
+          "reset": 1,
+          "description": "TTX FIFO empty."
+        },
+        {
+          "name": "TTX_FULL",
+          "bits": "[12]",
+          "access": "RO",
+          "reset": 0,
+          "description": "TTX FIFO full."
+        },
+        {
+          "name": "CRX_EMPTY",
+          "bits": "[11]",
+          "access": "RO",
+          "reset": 1,
+          "description": "CRX FIFO empty."
+        },
+        {
+          "name": "CRX_FULL",
+          "bits": "[10]",
+          "access": "RO",
+          "reset": 0,
+          "description": "CRX FIFO full."
+        },
+        {
+          "name": "CMD_EMPTY",
+          "bits": "[9]",
+          "access": "RO",
+          "reset": 1,
+          "description": "CMD FIFO empty."
+        },
+        {
+          "name": "CMD_FULL",
+          "bits": "[8]",
+          "access": "RO",
+          "reset": 0,
+          "description": "CMD FIFO full."
+        },
+        {
+          "name": "BUSCLR_ACTIVE",
+          "bits": "[7]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Bus clear in progress. 1 from acceptance of the `CTRL.BUSCLR` command until its SCL pulses and its STOP have ended. If an SMBus reset follows (`RECOV.BC_RST` = 1), this bit returns to 0 and `SMBRST_ACTIVE` becomes 1, while `CTRL.BUSCLR` stays 1."
+        },
+        {
+          "name": "HS_ACTIVE",
+          "bits": "[6]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Bus in Hs-mode. 1 from the moment the bus monitor detects an Hs controller code, sent by the IP or by another controller, until the next STOP, until the bus becomes free without a STOP (`BUSIDLE.IDLE_VAL`), or until `CTRL.EN` = 0. Same value as the `hs_mode_o` output."
+        },
+        {
+          "name": "TGT_HOLD",
+          "bits": "[5]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Target clock stretching. 1 while the target holds SCL low waiting for software: no room in the TRX FIFO while receiving, TTX FIFO empty while transmitting, or waiting for `TACK` (`TACK.HOLD` = 1 in that case)."
+        },
+        {
+          "name": "TGT_RW",
+          "bits": "[4]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Target direction in the current transaction.",
+          "values": {
+            "0": "Target receives (the external controller writes).",
+            "1": "Target transmits (the external controller reads)."
+          }
+        },
+        {
+          "name": "TGT_ACTIVE",
+          "bits": "[3]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Target addressed. 1 from the moment the target ACKs one of its addresses until the STOP, until a Repeated START with a non-matching address or with one that starts a Device ID, ARA or ARP access, until `SCL_TOUT`, or until the bus becomes free without a STOP. When the bit returns to 0, every event of that transaction is already in `INTR_STAT`."
+        },
+        {
+          "name": "CTRL_HOLD",
+          "bits": "[2]",
+          "access": "RO",
+          "reset": 0,
+          "description": "The controller holds SCL low because the CMD FIFO is empty (waiting for the next command) or the CRX FIFO is full (waiting for software to read)."
+        },
+        {
+          "name": "CTRL_ACTIVE",
+          "bits": "[1]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Controller active. 1 while the controller owns the bus, from the START it sends until the STOP or a lost arbitration, and while a bus clear or an SMBus reset is running. A START command that still waits for the bus does not set this bit: see `CTRL_WAIT`. When the bit returns to 0, all events and all `CSTAT` bits of that transfer can already be read."
+        },
+        {
+          "name": "BUS_BUSY",
+          "bits": "[0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Bus busy.",
+          "values": {
+            "0": "Bus free: the IP has detected a STOP, or SCL = SDA = 1 continuously for `BUSIDLE.IDLE_VAL` cycles.",
+            "1": "Bus busy: the IP has detected a START or SCL low but no STOP yet, or the IP has just been enabled and has not yet established that the bus is free."
+          }
+        }
+      ]
+    },
+    {
+      "name": "INTR_STAT",
+      "long_name": "Interrupt Status Register",
+      "offset": "0x008",
+      "purpose": "Reports the raw status, that is before masking, of the 32 interrupt sources.",
+      "usage_constraints": [
+        "An event bit (W1C) is set by hardware when the event occurs and stays set until software writes 1 to it. Writing 0 has no effect. If hardware sets and software clears the bit in the same cycle, the bit stays 1. Writing `0xFFFF_FCFC` clears all event bits.",
+        "A level bit (RO) reflects a FIFO threshold condition directly. Software cannot clear it; it returns to 0 when the condition ends.",
+        "Bits are set even when the corresponding `INTR_EN` bit is 0, so software can poll this register without enabling interrupts."
+      ],
+      "attributes": "After reset, `CMD_THR` and `TTX_THR` read as 1 because the CMD and TTX FIFOs are empty and the thresholds are 0. They do not cause an interrupt because `INTR_EN` = 0.",
+      "fields": [
+        {
+          "name": "QUICK",
+          "bits": "[31]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The target received a Quick Command: a STOP (or Sr) right after the address ACK. Direction in `TSTAT.RW`. Does not apply to the general call and 10-bit addresses. Group `irq_tgt_o`."
+        },
+        {
+          "name": "SDA_TOUT",
+          "bits": "[30]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "SDA stuck. Set when `RECOV.SDA_TOUT_EN` = 1 and SDA stays low while SCL is high for `TIMEOUT.TOUT_VAL` `I2C_CLK` cycles. Reported only; the IP takes no action. Group `irq_err_o`."
+        },
+        {
+          "name": "CEXT_TOUT",
+          "bits": "[29]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The cumulative time by which the controller of the IP stretched SCL within one byte exceeded `SMB_TLOW.CEXT`. Group `irq_err_o`."
+        },
+        {
+          "name": "TEXT_TOUT",
+          "bits": "[28]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The cumulative time by which a target stretched SCL in the transaction exceeded `SMB_TLOW.TEXT`. If the IP target was stretching, it has released SCL and SDA; the TTX FIFO is flushed if the target was answering a read with data from TTX. Group `irq_err_o`."
+        },
+        {
+          "name": "ARP",
+          "bits": "[27]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "An ARP event occurred. The event type is in `ARP_STAT`. Group `irq_tgt_o`."
+        },
+        {
+          "name": "ARA_DONE",
+          "bits": "[26]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The IP has answered the Alert Response Address, and hardware has cleared `SMB_ALERT.REQ`. Group `irq_tgt_o`."
+        },
+        {
+          "name": "CLK_LOST",
+          "bits": "[25]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "`I2C_CLK` lost. Set together with `CLKMON.LOST`, when the `I2C_CLK` domain does not answer a handshake or a background check within the limit. Group `irq_err_o`."
+        },
+        {
+          "name": "PEC_ERR",
+          "bits": "[24]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "A received PEC byte was wrong, in the controller or the target role. Details in `PEC_STAT`. Group `irq_err_o`."
+        },
+        {
+          "name": "TARB_LOST",
+          "bits": "[23]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The target lost arbitration while transmitting: it released SDA (bit 1) but the bus was 0. The TTX FIFO is flushed if the target was sending data from TTX; the Device ID sets this bit but does not flush TTX. ARA and ARP do not set this bit. Group `irq_tgt_o`."
+        },
+        {
+          "name": "TACK_REQ",
+          "bits": "[22]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The target has received the 8 bits of a byte and holds SCL, waiting for the ACK/NACK decision through `TACK`. Group `irq_tgt_o`."
+        },
+        {
+          "name": "DMA_DONE",
+          "bits": "[21]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "DMA channel done. Set together with `DMA_STAT.DONE` or `DMA1_STAT.DONE`. Drives `irq_ctrl_o` when the channel with `DONE` = 1 serves CMD or CRX, `irq_tgt_o` when it serves TTX or TRX, and always `irq_o`."
+        },
+        {
+          "name": "FIFO_ERR",
+          "bits": "[20]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "FIFO access error. Set when a write to `CMD` or `TTXDATA` finds the FIFO full, or a read of `CRXDATA` or `TRXDATA` finds the FIFO empty. That access also returns `PSLVERR`. Group `irq_err_o`."
+        },
+        {
+          "name": "BUS_ERR",
+          "bits": "[19]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Bus error. Set when the bus monitor detects a START or STOP at an illegal position within a byte. If the controller owns the bus, the transfer is aborted without a STOP. If it is waiting for the bus, its command is not affected. Group `irq_err_o`."
+        },
+        {
+          "name": "SCL_TOUT",
+          "bits": "[18]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "SCL timeout. Set when `TIMEOUT.TOUT_EN` = 1 and SCL stays low for `TIMEOUT.TOUT_VAL` `I2C_CLK` cycles; set once per SCL-low interval. The target releases the bus. With `RECOV.TOUT_STOP` = 0, the controller releases the bus. With `TOUT_STOP` = 1, the controller ends the byte and sends a STOP; if SCL stays low for another `TOUT_VAL` cycles, the bit is set a second time and the controller releases the bus. Group `irq_err_o`."
+        },
+        {
+          "name": "TTX_UNF",
+          "bits": "[17]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Target transmit underflow. The target had to send a byte with an empty TTX FIFO while not allowed to hold SCL, and sent `0xFF` instead. Occurs when `TCFG.NOSTRETCH` = 1, or when `TCFG.QUICK_RD` = 1 and the controller reads the whole first byte. Group `irq_err_o`."
+        },
+        {
+          "name": "TRX_OVF",
+          "bits": "[16]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Target receive overflow. Set when `TCFG.NOSTRETCH` = 1 and the TRX FIFO lacks space; the target NACKs and discards the byte. Also set when an ACKed byte that waits for space in the TRX FIFO is dropped because of `SCL_TOUT` or `TEXT_TOUT`. Group `irq_err_o`."
+        },
+        {
+          "name": "HS_DET",
+          "bits": "[15]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Hs-mode detected. Set when the bus monitor receives an Hs controller code (`0000_1xxx`) followed by a NACK, whether sent by the IP or by another controller. For a code sent by the IP itself, the bit is set regardless of the ACK bit level. Group `irq_tgt_o`."
+        },
+        {
+          "name": "GC_SWRST",
+          "bits": "[14]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "General call reset. Set when the target receives a general call whose second byte is `0x06`. The byte is still written to the TRX FIFO. The IP does not reset itself; software decides how to respond. Group `irq_tgt_o`."
+        },
+        {
+          "name": "TTX_DONE",
+          "bits": "[13]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Target transmit done. Set when the external controller NACKs a byte sent by the target, which ends the read. Data left in the TTX FIFO is kept when `TCFG.TTX_ACLR` = 0 and flushed when `TTX_ACLR` = 1. Group `irq_tgt_o`."
+        },
+        {
+          "name": "TSTOP",
+          "bits": "[12]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Target transaction end. Set at the STOP of a transaction in which the target was addressed, and when the bus becomes free by `BUSIDLE.IDLE_VAL` without a STOP while the target is addressed. The end entry is written to the TRX FIFO at the same time. Group `irq_tgt_o`."
+        },
+        {
+          "name": "TADDR",
+          "bits": "[11]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Target addressed. Set when the target ACKs one of its addresses or the general call address; `TSTAT` gives the address and direction. The Device ID sequence does not set this bit. Group `irq_tgt_o`."
+        },
+        {
+          "name": "TX_REQ",
+          "bits": "[10]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Target data request. Set when the target must send the next byte but the TTX FIFO is empty, and starts holding SCL low until software writes `TTXDATA`. Group `irq_tgt_o`."
+        },
+        {
+          "name": "TTX_THR",
+          "bits": "[9]",
+          "access": "RO",
+          "reset": 1,
+          "description": "TTX FIFO threshold (level bit). 1 when the TTX FIFO level ≤ `FIFO_CTRL.TTX_THR`. Group `irq_tgt_o`."
+        },
+        {
+          "name": "TRX_THR",
+          "bits": "[8]",
+          "access": "RO",
+          "reset": 0,
+          "description": "TRX FIFO threshold (level bit). 1 when the TRX FIFO level > `FIFO_CTRL.TRX_THR`. Group `irq_tgt_o`."
+        },
+        {
+          "name": "BUSCLR_DONE",
+          "bits": "[7]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Bus clear or SMBus reset ended, including when it was stopped by `CTRL.ABORT`. When an SMBus reset follows the bus clear (`RECOV.BC_RST` = 1), the bit is set only after that reset. The result is in `CSTAT.BC_FAIL`, which is set at the same time. Group `irq_ctrl_o`."
+        },
+        {
+          "name": "CMD_STALL",
+          "bits": "[6]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Controller waiting for a command. Set when the controller owns the bus, the previous command had no `STOP`, the CMD FIFO is empty and the controller starts holding SCL low. Group `irq_ctrl_o`."
+        },
+        {
+          "name": "CMD_ERR",
+          "bits": "[5]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Command sequence error. Set when the controller fetches an illegal command (see the rules at `CMD`); the CMD FIFO is flushed and `CSTAT.CMD_ERR` is set. Group `irq_ctrl_o`."
+        },
+        {
+          "name": "ARB_LOST",
+          "bits": "[4]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Arbitration lost. The controller releases the bus, the CMD FIFO is flushed and `CSTAT.ARB_LOST` is set. Group `irq_ctrl_o`."
+        },
+        {
+          "name": "NACK",
+          "bits": "[3]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Unexpected NACK. Set when a byte sent by the controller is NACKed and the command has no `NAKOK`; the controller aborts the transfer with a STOP. `CSTAT.NACK_ADDR` or `CSTAT.NACK_DATA` tells which byte was NACKed. Group `irq_ctrl_o`."
+        },
+        {
+          "name": "CMPL",
+          "bits": "[2]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Controller transfer complete. Set when the controller has sent a STOP and returned to idle, including the STOP of an abort; and when the controller stops waiting for a free bus because of `RECOV.BFT` (`CSTAT.BUS_TOUT`). Not set when a transfer ends without a STOP (`SCL_TOUT`, `BUS_ERR`, lost arbitration). Group `irq_ctrl_o`."
+        },
+        {
+          "name": "CRX_THR",
+          "bits": "[1]",
+          "access": "RO",
+          "reset": 0,
+          "description": "CRX FIFO threshold (level bit). 1 when the CRX FIFO level > `FIFO_CTRL.CRX_THR`. Group `irq_ctrl_o`."
+        },
+        {
+          "name": "CMD_THR",
+          "bits": "[0]",
+          "access": "RO",
+          "reset": 1,
+          "description": "CMD FIFO threshold (level bit). 1 when the CMD FIFO level ≤ `FIFO_CTRL.CMD_THR`. Group `irq_ctrl_o`."
+        }
+      ],
+      "configurations": "When `SMBUS_EN` = 0, bits `PEC_ERR`, `ARA_DONE`, `ARP`, `TEXT_TOUT` and `CEXT_TOUT` always read as 0; `SDA_TOUT` still works. When `ARP_EN` = 0, bit `ARP` always reads as 0. When `ASYNC_CLK` = 0, bit `CLK_LOST` always reads as 0. When `DMA_CH` = 0, bit `DMA_DONE` always reads as 0."
+    },
+    {
+      "name": "INTR_EN",
+      "long_name": "Interrupt Enable Register",
+      "offset": "0x00C",
+      "purpose": "Selects which interrupt sources drive the `irq_*` lines.",
+      "usage_constraints": [
+        "Bits have the same positions and names as in `INTR_STAT`. Each interrupt line is the OR of `INTR_STAT & INTR_EN` over one bit group: `irq_ctrl_o` for bits [7:0]; `irq_tgt_o` for bits [15:8], 22, 23, 26, 27 and 31; `irq_err_o` for bits [20:16], 24, 25, 28, 29 and 30; `irq_o` for bits [31:0]. Bit 21 (`DMA_DONE`) also drives `irq_ctrl_o` or `irq_tgt_o`, depending on the FIFO that the channel serves.",
+        "The interrupt lines are driven from flops and lag `INTR_STAT` by one `PCLK` cycle. Enabling a bit whose `INTR_STAT` bit is already 1 raises the line in the next cycle."
+      ],
+      "fields": [
+        {
+          "name": "QUICK",
+          "bits": "[31]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.QUICK`."
+        },
+        {
+          "name": "SDA_TOUT",
+          "bits": "[30]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.SDA_TOUT`."
+        },
+        {
+          "name": "CEXT_TOUT",
+          "bits": "[29]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.CEXT_TOUT`."
+        },
+        {
+          "name": "TEXT_TOUT",
+          "bits": "[28]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TEXT_TOUT`."
+        },
+        {
+          "name": "ARP",
+          "bits": "[27]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.ARP`."
+        },
+        {
+          "name": "ARA_DONE",
+          "bits": "[26]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.ARA_DONE`."
+        },
+        {
+          "name": "CLK_LOST",
+          "bits": "[25]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.CLK_LOST`."
+        },
+        {
+          "name": "PEC_ERR",
+          "bits": "[24]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.PEC_ERR`."
+        },
+        {
+          "name": "TARB_LOST",
+          "bits": "[23]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TARB_LOST`."
+        },
+        {
+          "name": "TACK_REQ",
+          "bits": "[22]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TACK_REQ`."
+        },
+        {
+          "name": "DMA_DONE",
+          "bits": "[21]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.DMA_DONE`."
+        },
+        {
+          "name": "FIFO_ERR",
+          "bits": "[20]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.FIFO_ERR`."
+        },
+        {
+          "name": "BUS_ERR",
+          "bits": "[19]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.BUS_ERR`."
+        },
+        {
+          "name": "SCL_TOUT",
+          "bits": "[18]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.SCL_TOUT`."
+        },
+        {
+          "name": "TTX_UNF",
+          "bits": "[17]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TTX_UNF`."
+        },
+        {
+          "name": "TRX_OVF",
+          "bits": "[16]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TRX_OVF`."
+        },
+        {
+          "name": "HS_DET",
+          "bits": "[15]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.HS_DET`."
+        },
+        {
+          "name": "GC_SWRST",
+          "bits": "[14]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.GC_SWRST`."
+        },
+        {
+          "name": "TTX_DONE",
+          "bits": "[13]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TTX_DONE`."
+        },
+        {
+          "name": "TSTOP",
+          "bits": "[12]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TSTOP`."
+        },
+        {
+          "name": "TADDR",
+          "bits": "[11]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TADDR`."
+        },
+        {
+          "name": "TX_REQ",
+          "bits": "[10]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TX_REQ`."
+        },
+        {
+          "name": "TTX_THR",
+          "bits": "[9]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TTX_THR`."
+        },
+        {
+          "name": "TRX_THR",
+          "bits": "[8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.TRX_THR`."
+        },
+        {
+          "name": "BUSCLR_DONE",
+          "bits": "[7]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.BUSCLR_DONE`."
+        },
+        {
+          "name": "CMD_STALL",
+          "bits": "[6]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.CMD_STALL`."
+        },
+        {
+          "name": "CMD_ERR",
+          "bits": "[5]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.CMD_ERR`."
+        },
+        {
+          "name": "ARB_LOST",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.ARB_LOST`."
+        },
+        {
+          "name": "NACK",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.NACK`."
+        },
+        {
+          "name": "CMPL",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.CMPL`."
+        },
+        {
+          "name": "CRX_THR",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.CRX_THR`."
+        },
+        {
+          "name": "CMD_THR",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables interrupt `INTR_STAT.CMD_THR`."
+        }
+      ],
+      "configurations": "The bit of an interrupt that is not present (see `INTR_STAT`) can still be written and read back, but has no effect."
+    },
+    {
+      "name": "INTR_TEST",
+      "long_name": "Interrupt Test Register",
+      "offset": "0x010",
+      "reset": "—",
+      "purpose": "Lets software set the event bits of `INTR_STAT`, to test the interrupt handler without creating the real condition on the bus.",
+      "usage_constraints": [
+        "Writing 1 to an event bit sets the corresponding `INTR_STAT` bit exactly as the real event would; the `irq_*` line rises if the bit is enabled in `INTR_EN`. Writing 0 has no effect.",
+        "Level bits cannot be set through this register. Reads return 0."
+      ],
+      "fields": [
+        {
+          "name": "QUICK",
+          "bits": "[31]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.QUICK`."
+        },
+        {
+          "name": "SDA_TOUT",
+          "bits": "[30]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.SDA_TOUT`."
+        },
+        {
+          "name": "CEXT_TOUT",
+          "bits": "[29]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.CEXT_TOUT`."
+        },
+        {
+          "name": "TEXT_TOUT",
+          "bits": "[28]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.TEXT_TOUT`."
+        },
+        {
+          "name": "ARP",
+          "bits": "[27]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.ARP`."
+        },
+        {
+          "name": "ARA_DONE",
+          "bits": "[26]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.ARA_DONE`."
+        },
+        {
+          "name": "CLK_LOST",
+          "bits": "[25]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.CLK_LOST`."
+        },
+        {
+          "name": "PEC_ERR",
+          "bits": "[24]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.PEC_ERR`."
+        },
+        {
+          "name": "TARB_LOST",
+          "bits": "[23]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.TARB_LOST`."
+        },
+        {
+          "name": "TACK_REQ",
+          "bits": "[22]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.TACK_REQ`."
+        },
+        {
+          "name": "DMA_DONE",
+          "bits": "[21]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.DMA_DONE`. If no channel has `DONE` = 1, only `irq_o` is raised."
+        },
+        {
+          "name": "FIFO_ERR",
+          "bits": "[20]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.FIFO_ERR`."
+        },
+        {
+          "name": "BUS_ERR",
+          "bits": "[19]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.BUS_ERR`."
+        },
+        {
+          "name": "SCL_TOUT",
+          "bits": "[18]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.SCL_TOUT`."
+        },
+        {
+          "name": "TTX_UNF",
+          "bits": "[17]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.TTX_UNF`."
+        },
+        {
+          "name": "TRX_OVF",
+          "bits": "[16]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.TRX_OVF`."
+        },
+        {
+          "name": "HS_DET",
+          "bits": "[15]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.HS_DET`."
+        },
+        {
+          "name": "GC_SWRST",
+          "bits": "[14]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.GC_SWRST`."
+        },
+        {
+          "name": "TTX_DONE",
+          "bits": "[13]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.TTX_DONE`."
+        },
+        {
+          "name": "TSTOP",
+          "bits": "[12]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.TSTOP`."
+        },
+        {
+          "name": "TADDR",
+          "bits": "[11]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.TADDR`."
+        },
+        {
+          "name": "TX_REQ",
+          "bits": "[10]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.TX_REQ`."
+        },
+        {
+          "name": "-",
+          "bits": "[9:8]",
+          "access": "RAZ/WI",
+          "description": "Positions of level bits `TTX_THR`, `TRX_THR`. Writes are ignored."
+        },
+        {
+          "name": "BUSCLR_DONE",
+          "bits": "[7]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.BUSCLR_DONE`."
+        },
+        {
+          "name": "CMD_STALL",
+          "bits": "[6]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.CMD_STALL`."
+        },
+        {
+          "name": "CMD_ERR",
+          "bits": "[5]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.CMD_ERR`."
+        },
+        {
+          "name": "ARB_LOST",
+          "bits": "[4]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.ARB_LOST`."
+        },
+        {
+          "name": "NACK",
+          "bits": "[3]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.NACK`."
+        },
+        {
+          "name": "CMPL",
+          "bits": "[2]",
+          "access": "WO",
+          "description": "Writing 1 sets `INTR_STAT.CMPL`."
+        },
+        {
+          "name": "-",
+          "bits": "[1:0]",
+          "access": "RAZ/WI",
+          "description": "Positions of level bits `CRX_THR`, `CMD_THR`. Writes are ignored."
+        }
+      ],
+      "configurations": "Writing 1 to the bit of an interrupt that is not present (see `INTR_STAT`) has no effect."
+    },
+    {
+      "name": "FIFO_CTRL",
+      "long_name": "FIFO Threshold Register",
+      "offset": "0x014",
+      "purpose": "Sets the thresholds that generate the level interrupt bits `CMD_THR`, `CRX_THR`, `TTX_THR` and `TRX_THR` of the four FIFOs.",
+      "usage_constraints": [
+        "Can be written at any time; a new threshold takes effect immediately.",
+        "The largest effective value is `FIFO_DEPTH − 1` for `CMD_THR` and `CRX_THR`, `TFIFO_DEPTH − 1` for `TTX_THR`, and `TFIFO_DEPTH − 2` for `TRX_THR`. A larger value is used as this value. The TRX FIFO always reserves one place for the end entry, so it holds at most `TFIFO_DEPTH − 1` entries before the transaction ends. The register still reads back the value written."
+      ],
+      "sections": [
+        {
+          "title": "Choosing a threshold",
+          "body": [
+            "Receive FIFOs (CRX, TRX): a threshold of 0 signals as soon as one entry is present. A higher threshold reduces the interrupt rate but increases latency; leave enough free space so that the FIFO does not fill while the interrupt waits for service. With `FIFO_DEPTH` = 16, thresholds of 7 to 11 are reasonable.",
+            "Transmit FIFOs (CMD, TTX): the threshold is the number of entries left when the IP asks for more. A higher threshold gives software more time to refill before the FIFO runs dry."
+          ]
+        }
+      ],
+      "fields": [
+        {
+          "name": "TRX_THR",
+          "bits": "[29:24]",
+          "access": "RW",
+          "reset": 0,
+          "description": "TRX FIFO threshold. `INTR_STAT.TRX_THR` = 1 when the TRX FIFO level > `TRX_THR`."
+        },
+        {
+          "name": "TTX_THR",
+          "bits": "[21:16]",
+          "access": "RW",
+          "reset": 0,
+          "description": "TTX FIFO threshold. `INTR_STAT.TTX_THR` = 1 when the TTX FIFO level ≤ `TTX_THR`."
+        },
+        {
+          "name": "CRX_THR",
+          "bits": "[13:8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "CRX FIFO threshold. `INTR_STAT.CRX_THR` = 1 when the CRX FIFO level > `CRX_THR`."
+        },
+        {
+          "name": "CMD_THR",
+          "bits": "[5:0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "CMD FIFO threshold. `INTR_STAT.CMD_THR` = 1 when the CMD FIFO level ≤ `CMD_THR`."
+        }
+      ]
+    },
+    {
+      "name": "FIFO_STAT",
+      "long_name": "FIFO Level Register",
+      "offset": "0x018",
+      "purpose": "Reports the number of entries in each FIFO.",
+      "usage_constraints": [
+        "Writes are ignored.",
+        "Use this register to know how many entries can be read or written back-to-back without checking the full or empty flags after each access. For example, with `CRX_LVL` = 5, software can read `CRXDATA` five times without causing `FIFO_ERR`; the CMD FIFO accepts `FIFO_DEPTH − CMD_LVL` more commands."
+      ],
+      "fields": [
+        {
+          "name": "TRX_LVL",
+          "bits": "[29:24]",
+          "access": "RO",
+          "reset": 0,
+          "description": "TRX FIFO level, 0 to `TFIFO_DEPTH`."
+        },
+        {
+          "name": "TTX_LVL",
+          "bits": "[21:16]",
+          "access": "RO",
+          "reset": 0,
+          "description": "TTX FIFO level, 0 to `TFIFO_DEPTH`."
+        },
+        {
+          "name": "CRX_LVL",
+          "bits": "[13:8]",
+          "access": "RO",
+          "reset": 0,
+          "description": "CRX FIFO level, 0 to `FIFO_DEPTH`."
+        },
+        {
+          "name": "CMD_LVL",
+          "bits": "[5:0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "CMD FIFO level, 0 to `FIFO_DEPTH`."
+        }
+      ]
+    },
+    {
+      "name": "CMD",
+      "long_name": "Controller Command Register",
+      "offset": "0x01C",
+      "reset": "—",
+      "purpose": "Pushes one command into the CMD FIFO. A single command produces exactly one byte on the bus. A command with `CNT` or `BLK` produces several bytes.",
+      "usage_constraints": [
+        "The command is pushed when `PSTRB` is non-zero; byte lanes with a strobe of 0 are taken as 0.",
+        "A write while the CMD FIFO is full returns `PSLVERR` and sets `INTR_STAT.FIFO_ERR`; the command is dropped.",
+        "Rules of the command sequence: a transaction starts with `START` = 1; `READ` must match the direction set by the R/W bit of the address byte; a READ with ACK, or a read address that was ACKed, must be followed by another READ, and a READ with NACK by a command with `START` = 1 or by a STOP; `START` = 1 together with `READ` = 1 is illegal. If a rule is broken, the controller reports `CMD_ERR`.",
+        "Reads return 0.",
+        "After a write command with `CNT` or `BLK`, the next entries are **raw data bytes**: only bits [7:0] are used. Write bits [16:8] of these entries as 0; writing `CMD` with 8-bit accesses (only `PSTRB[0]` = 1) guarantees this. A command with a flag in bits [16:8] must be written in one access."
+      ],
+      "sections": [
+        {
+          "title": "Common command values",
+          "body": [
+            "With `a` the 7-bit target address and `d` a data byte:",
+            "- `0x100 | (a << 1)`: START (or Sr) + address, write.\n- `0x101 | (a << 1)`: START (or Sr) + address, read. When the address is ACKed, the next command must have `READ` = 1.\n- `d`: send one data byte.\n- `0x200 | d`: send the last data byte, then STOP.\n- `0x400`: receive one byte and ACK it.\n- `0xC00`: receive the last byte and NACK it; the next command must be an Sr.\n- `0xE00`: receive the last byte, NACK it, then STOP.\n- `0x2000 | 0x200`: send the PEC, then STOP.\n- `0x2E00`: receive the PEC byte, check it, NACK, then STOP.\n- `0x4000 | N`: the next N entries are data to send.\n- `0x4E00 | N`: receive N bytes, NACK the last one, then STOP.\n- `0xA200 | N`: block write of N bytes, append the PEC, then STOP.\n- `0xAE00`: block read, check the PEC, NACK, then STOP.\n- `0x1_0301 | (a << 1)`: Quick Command read."
+          ]
+        }
+      ],
+      "fields": [
+        {
+          "name": "QUICK",
+          "bits": "[16]",
+          "access": "WO",
+          "description": "Quick Command read: send a STOP right after the address ACK without reading any byte. Valid only with `START` = `STOP` = 1 and `DATA[0]` = 1; any other combination is error E7 (`CMD_ERR`). A Quick Command write does not use this bit: a `START` + `STOP` command with `DATA[0]` = 0 is enough.",
+          "values": {
+            "0": "An address-read command with `STOP` = 1 reads one dummy byte, NACKs it and sends a STOP. The dummy byte is not written to the CRX FIFO and not counted in `CXFER`.",
+            "1": "SMBus-compliant Quick Command read, 9 SCL pulses."
+          }
+        },
+        {
+          "name": "BLK",
+          "bits": "[15]",
+          "access": "WO",
+          "description": "SMBus block transfer with a byte count. Not allowed together with `CNT`. Requires `SMB_CTRL.SMBUS` = 1.",
+          "values": {
+            "0": "Not a block transfer.",
+            "1": "Write: send `DATA` = N as the byte count, then the next N entries. Read: receive the byte count N from the target, then N bytes."
+          }
+        },
+        {
+          "name": "CNT",
+          "bits": "[14]",
+          "access": "WO",
+          "description": "Multi-byte transfer with one command. `DATA` = N with N from 1 to 255; `DATA` = 0 means 256.",
+          "values": {
+            "0": "One-byte command.",
+            "1": "Write: send the next N entries. Read: receive N bytes."
+          }
+        },
+        {
+          "name": "PEC",
+          "bits": "[13]",
+          "access": "WO",
+          "description": "Packet Error Code. Requires `SMB_CTRL.SMBUS` = 1. Not allowed together with `START`.",
+          "values": {
+            "0": "No PEC.",
+            "1": "Single command: this byte is the PEC; on a write the hardware sends the computed CRC and ignores `DATA`; on a read it checks the byte. Command with `CNT`/`BLK`: one PEC byte is appended after the last data byte."
+          }
+        },
+        {
+          "name": "NAKOK",
+          "bits": "[12]",
+          "access": "WO",
+          "description": "NACK accepted. Applies only to bytes sent by the controller (address or data).",
+          "values": {
+            "0": "A NACKed byte makes the controller abort the transfer and set `INTR_STAT.NACK`.",
+            "1": "A NACKed byte does not abort; the controller executes the next command."
+          }
+        },
+        {
+          "name": "NACK",
+          "bits": "[11]",
+          "access": "WO",
+          "description": "NACK the received byte. Applies only when `READ` = 1. When `READ` = 1 and `STOP` = 1, the controller always NACKs, whatever the value of this bit.",
+          "values": {
+            "0": "The controller ACKs the received byte; the target continues sending.",
+            "1": "The controller NACKs the received byte; it is the last byte of the read."
+          }
+        },
+        {
+          "name": "READ",
+          "bits": "[10]",
+          "access": "WO",
+          "description": "Byte direction. Must not be combined with `START` = 1.",
+          "values": {
+            "0": "The controller sends byte `DATA`.",
+            "1": "The controller receives one byte from the target; `DATA` is ignored."
+          }
+        },
+        {
+          "name": "STOP",
+          "bits": "[9]",
+          "access": "WO",
+          "description": "STOP after this byte.",
+          "values": {
+            "0": "No STOP. The controller keeps the bus and waits for the next command.",
+            "1": "Send a STOP after the ACK/NACK bit of this byte."
+          }
+        },
+        {
+          "name": "START",
+          "bits": "[8]",
+          "access": "WO",
+          "description": "START before this byte.",
+          "values": {
+            "0": "The byte is a data byte.",
+            "1": "Send a START, or a Repeated START if the controller already owns the bus, before this byte. The byte is an address byte."
+          }
+        },
+        {
+          "name": "DATA",
+          "bits": "[7:0]",
+          "access": "WO",
+          "description": "Byte to send. With `START` = 1, `DATA` = `{address[6:0], R/W}`. Ignored when `READ` = 1."
+        }
+      ]
+    },
+    {
+      "name": "CRXDATA",
+      "long_name": "Controller Receive Data Register",
+      "offset": "0x020",
+      "purpose": "Pops the oldest byte received by the controller from the CRX FIFO.",
+      "usage_constraints": [
+        "Each read pops one entry.",
+        "A read while the CRX FIFO is empty returns `PSLVERR` and 0, and sets `INTR_STAT.FIFO_ERR`.",
+        "A read is never stalled. While the FIFO is draining after a `CTRL.CRX_FLUSH` command (at most `FIFO_DEPTH` `PCLK` cycles), or while `CTRL.SWRST` reads as 1, the FIFO is treated as empty.",
+        "Writes are ignored."
+      ],
+      "fields": [
+        {
+          "name": "PEC",
+          "bits": "[9]",
+          "access": "RO",
+          "reset": 0,
+          "description": "This byte is the PEC that the hardware has checked. The result is in `CSTAT.PEC_ERR`."
+        },
+        {
+          "name": "LAST",
+          "bits": "[8]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Last byte of a read. The DMA uses this flag when the IP is the flow controller.",
+          "values": {
+            "0": "The controller ACKed this byte; the read continues.",
+            "1": "Last byte of the read; the controller NACKed it. For a command with PEC, this is the PEC byte."
+          }
+        },
+        {
+          "name": "DATA",
+          "bits": "[7:0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Received byte."
+        }
+      ]
+    },
+    {
+      "name": "TTXDATA",
+      "long_name": "Target Transmit Data Register",
+      "offset": "0x024",
+      "reset": "—",
+      "purpose": "Pushes one byte into the TTX FIFO. The target sends this byte when an external controller reads from the IP.",
+      "usage_constraints": [
+        "The byte is pushed when `PSTRB` is non-zero.",
+        "A write while the TTX FIFO is full returns `PSLVERR` and sets `INTR_STAT.FIFO_ERR`; the byte is dropped.",
+        "Keep the TTX FIFO empty outside read transactions and load it only after `TX_REQ`. Preloaded bytes can be sent to a different read transaction than intended; `TCFG.TTX_ACLR` = 1 removes this case.",
+        "Reads return 0."
+      ],
+      "fields": [
+        {
+          "name": "PEC",
+          "bits": "[9]",
+          "access": "WO",
+          "description": "Send the hardware-computed PEC instead of `DATA`. Also acts as `LAST` = 1. When `SMB_CTRL.SMBUS` = 0 or `SMBUS_EN` = 0, this bit is ignored: the target sends `DATA` and does not treat the byte as the last one. Same position as `CRXDATA.PEC`."
+        },
+        {
+          "name": "LAST",
+          "bits": "[8]",
+          "access": "WO",
+          "description": "Last byte of the response. If the controller keeps reading, the target sends `0xFF` without holding SCL and without setting `TX_REQ` or `TTX_UNF`."
+        },
+        {
+          "name": "DATA",
+          "bits": "[7:0]",
+          "access": "WO",
+          "description": "Byte for the target to send."
+        }
+      ]
+    },
+    {
+      "name": "TRXDATA",
+      "long_name": "Target Receive Data Register",
+      "offset": "0x028",
+      "purpose": "Pops the oldest entry recorded by the target (address, data or STOP) from the TRX FIFO.",
+      "usage_constraints": [
+        "Each read pops one entry.",
+        "A read while the TRX FIFO is empty returns `PSLVERR` and 0, and sets `INTR_STAT.FIFO_ERR`.",
+        "A read is never stalled. While the FIFO is draining after a `CTRL.TRX_FLUSH` command (at most `TFIFO_DEPTH` `PCLK` cycles), or while `CTRL.SWRST` reads as 1, the FIFO is treated as empty.",
+        "An address entry is written even when the external controller reads (R/W = 1), so that software knows the requested address and direction. NACKed bytes are not written.",
+        "Writes are ignored."
+      ],
+      "fields": [
+        {
+          "name": "PEC",
+          "bits": "[10]",
+          "access": "RO",
+          "reset": 0,
+          "description": "PEC result. Always 0 when `SMB_CTRL.SMBUS` = 0. Data entry: this byte is a PEC and it is correct. Entry with `TAG` = `0b11`: the previous packet to the target ended with a correct PEC; 0 when there was none. End entry: the last packet to the target ended with a correct PEC; 0 when `DATA` is not `0x00`. Entry with `TAG` = `0b01`: always 0."
+        },
+        {
+          "name": "TAG",
+          "bits": "[9:8]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Entry type.",
+          "values": {
+            "0b00": "Data byte received by the target.",
+            "0b01": "START + address: the first address byte of a transaction ACKed by the target.",
+            "0b10": "End of a transaction in which the target was addressed. `DATA` tells how it ended.",
+            "0b11": "Repeated START + address: an address byte ACKed by the target after an Sr, when the same transaction already contained an address byte, also one for another device."
+          }
+        },
+        {
+          "name": "DATA",
+          "bits": "[7:0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "`TAG` = `0b00`: data byte. `TAG` = `0b01` or `0b11`: address byte `{A[6:0], R/W}`. `TAG` = `0b10`: `0x00` is a STOP; `0x01` means the target released the bus because of `SCL_TOUT` or an SMBus reset sent by the IP; `0x02` means the bus became free by `BUSIDLE.IDLE_VAL` without a STOP."
+        }
+      ]
+    },
+    {
+      "name": "TADDR",
+      "long_name": "Target Address Register",
+      "offset": "0x02C",
+      "purpose": "Sets the first two 7-bit addresses the target answers. Two more are in `TADDR2`, the 10-bit address in `TADDR10`, the masks in `TMASK`.",
+      "usage_constraints": [
+        "Sampled at every START (S or Sr). A change takes effect from the next START.",
+        "Addresses `0x00`–`0x07` and `0x78`–`0x7F` are reserved by the I2C specification and never match, even when the corresponding enable bit is 1.",
+        "While ARP is active (`CTRL.EN` = 1, `SMB_CTRL.SMBUS` = 1, `ARP_CTRL.MODE` = 3), `ADDR0` and `ADDR0_EN` are managed by the ARP block: writes to these two fields are ignored and reads return the assigned address.",
+        "The hardware assigns an address at the STOP of the ARP command. A write to `TADDR` at that very moment does not lose the assigned address: `ADDR0` and `ADDR0_EN` of the write are ignored, `ADDR1` and `ADDR1_EN` are still updated."
+      ],
+      "sections": [
+        {
+          "title": "Example",
+          "body": "For the target to respond to address `0x3A`, write `TADDR` = `0x0000_00BA` (`ADDR0_EN` = 1, `ADDR0` = `0x3A`)."
+        }
+      ],
+      "fields": [
+        {
+          "name": "ADDR1_EN",
+          "bits": "[15]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Second address enable.",
+          "values": {
+            "0": "The target does not respond to `ADDR1`.",
+            "1": "The target responds to `ADDR1`."
+          }
+        },
+        {
+          "name": "ADDR1",
+          "bits": "[14:8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Second 7-bit address. When this address is ACKed, `TSTAT.SLOT` = 1 and `TSTAT.ADDR1_HIT` = 1."
+        },
+        {
+          "name": "ADDR0_EN",
+          "bits": "[7]",
+          "access": "RW",
+          "reset": 0,
+          "description": "First address enable.",
+          "values": {
+            "0": "The target does not respond to `ADDR0`.",
+            "1": "The target responds to `ADDR0`."
+          }
+        },
+        {
+          "name": "ADDR0",
+          "bits": "[6:0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "First 7-bit address."
+        }
+      ]
+    },
+    {
+      "name": "TCFG",
+      "long_name": "Target Configuration Register",
+      "offset": "0x030",
+      "purpose": "Selects how the target responds: general call and Device ID support, NACK of data, and clock stretching.",
+      "usage_constraints": [
+        "`GC_EN`, `DEVID_EN`, `ACKCTL` and `ACKCNT` are sampled at every START and take effect from the next START. `TNACK`, `NOSTRETCH`, `AACK`, `QUICK_RD` and `TTX_ACLR` take effect immediately.",
+        "`TNACK`, `NOSTRETCH` and `ACKCTL` do not affect the Device ID, ARA and ARP sequences."
+      ],
+      "fields": [
+        {
+          "name": "ACKCNT",
+          "bits": "[15:8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Used only when `ACKCTL` = 1: number of data bytes after each write address that are ACKed automatically before the first hold. 0: hold at the first data byte. Sampled at every START."
+        },
+        {
+          "name": "TTX_ACLR",
+          "bits": "[7]",
+          "access": "RW",
+          "reset": "0",
+          "description": "Clears the TTX FIFO automatically so that data left over from one read is not sent in the next read. Does not affect Device ID, ARA and ARP.",
+          "values": {
+            "0": "TTX FIFO data is kept between reads, except when `TARB_LOST` or `TEXT_TOUT` cuts a transmission off: hardware then flushes the TTX FIFO. Software clears it with `CTRL.TTX_FLUSH`.",
+            "1": "The hardware flushes the TTX FIFO when a transmission ends. In each read, every byte written before `INTR_STAT.TX_REQ` rises to 1 is dropped. This drop does not happen when `NOSTRETCH` = 1, or when `QUICK_RD` = 1 and the address follows S."
+          }
+        },
+        {
+          "name": "QUICK_RD",
+          "bits": "[6]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Answer a Quick Command read without holding SCL.",
+          "values": {
+            "0": "After a read address, an empty TTX FIFO makes the target hold SCL and set `TX_REQ`.",
+            "1": "After a read address that follows S, if the TTX FIFO is empty, the target releases SDA (sends `0xFF`) for the first byte so that the controller can send a STOP. A read address that follows Sr is not affected. A byte loaded in advance with MSB = 0 makes a Quick Command read fail."
+          }
+        },
+        {
+          "name": "ACKCTL",
+          "bits": "[5]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Software control of the ACK of each byte. Ignored when `NOSTRETCH` = 1 or the bus is in Hs-mode. Sampled at every START.",
+          "values": {
+            "0": "The target ACKs or NACKs data bytes by itself, according to `TNACK` and the free space of the TRX FIFO.",
+            "1": "The target holds SCL before the ACK bit and waits for `TACK`, except for the bytes allowed by `ACKCNT` or `TACK.CNT`."
+          }
+        },
+        {
+          "name": "AACK",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Always ACK the own address (SMBus). Makes a difference only when `NOSTRETCH` = 1 and the TRX FIFO lacks space.",
+          "values": {
+            "0": "The address is NACKed and `TRX_OVF` is set.",
+            "1": "The address is ACKed, the address entry is dropped and `TRX_OVF` is set; every data byte up to the next S/Sr/P is NACKed, or read as `0xFF`."
+          }
+        },
+        {
+          "name": "DEVID_EN",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Device ID enable.",
+          "values": {
+            "0": "The target NACKs `0xF8` and `0xF9`.",
+            "1": "The target answers the Device ID sequence with the value of `DEVID`."
+          }
+        },
+        {
+          "name": "TNACK",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "NACK data. Use when the application buffer is full.",
+          "values": {
+            "0": "The target ACKs data bytes according to the TRX FIFO state.",
+            "1": "The target NACKs every data byte received. Address bytes are still ACKed."
+          }
+        },
+        {
+          "name": "NOSTRETCH",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Clock stretching disable.",
+          "values": {
+            "0": "The target may hold SCL low after the ACK bit when the TRX FIFO lacks space or the TTX FIFO is empty.",
+            "1": "The target never holds SCL. Lack of space: NACK and set `TRX_OVF`; lack of data: send `0xFF` and set `TTX_UNF`."
+          }
+        },
+        {
+          "name": "GC_EN",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "General call enable.",
+          "values": {
+            "0": "The target NACKs the general call address.",
+            "1": "The target ACKs the general call address (`0x00` + W) and receives the following bytes as data."
+          }
+        }
+      ]
+    },
+    {
+      "name": "HSCFG",
+      "long_name": "Hs-mode Configuration Register",
+      "offset": "0x034",
+      "purpose": "Sets the three low bits of the controller code that the IP sends to enter Hs-mode.",
+      "usage_constraints": "Change only while the controller does not own the bus (`STATUS.CTRL_ACTIVE` = 0).",
+      "fields": [
+        {
+          "name": "MCODE",
+          "bits": "[2:0]",
+          "access": "RW",
+          "reset": "0b001",
+          "description": "Hs controller code. The controller sends `0000_1` + `MCODE` to enter Hs-mode. Each Hs controller on a bus must use a unique code. The value `0b000` is reserved by the I2C specification for test and diagnostics."
+        }
+      ]
+    },
+    {
+      "name": "CSTAT",
+      "long_name": "Controller Abort Status Register",
+      "offset": "0x038",
+      "purpose": "Reports why a controller transfer was aborted.",
+      "usage_constraints": [
+        "Hardware sets a bit when it aborts a transfer, and at the same time flushes the CMD FIFO and clears `EN` of the DMA channel with `SEL` = CMD. `PEC_ERR`, `QUICK_ERR` and `BC_FAIL` only record an event and do not come with this flush.",
+        "Software clears a bit by writing 1, usually by writing back the value just read. A hardware set wins over a software clear in the same cycle.",
+        "`CSTAT` does not generate interrupts; the interrupt comes from the matching `INTR_STAT` bit. Clear `CSTAT` before each transfer so that the value read afterwards reflects only that transfer.",
+        "Writing `0x3FFF` clears all bits."
+      ],
+      "fields": [
+        {
+          "name": "BUS_TOUT",
+          "bits": "[13]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The controller stopped waiting for a free bus because the limit `RECOV.BFT` passed. Nothing was sent. `INTR_STAT.CMPL` is set at the same time."
+        },
+        {
+          "name": "BC_FAIL",
+          "bits": "[12]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Bus clear or SMBus reset did not free the bus: it ended with SDA still low, was ended by `SCL_TOUT`, or was stopped by `CTRL.ABORT`. Set only when the whole command has ended, together with `INTR_STAT.BUSCLR_DONE`. With `RECOV.BC_RST` = 1, nine pulses that fail do not set this bit: the result after the SMBus reset decides. Applies to both values of `RECOV.BC_EARLY`. Not a transfer-abort cause."
+        },
+        {
+          "name": "QUICK_ERR",
+          "bits": "[11]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "A Quick Command read could not send its STOP immediately because the target pulled SDA in the first data bit. The controller read out that byte, NACKed it and sent a STOP."
+        },
+        {
+          "name": "CEXT_TOUT",
+          "bits": "[10]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Abort because the IP held SCL beyond `SMB_TLOW.CEXT`: software or the DMA supplied commands too slowly, or the CRX FIFO was full and not read. Set only when `RECOV.TOUT_STOP` = 1; with `TOUT_STOP` = 0 there is only the event `INTR_STAT.CEXT_TOUT` and the transfer continues."
+        },
+        {
+          "name": "TEXT_TOUT",
+          "bits": "[9]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Abort because a target stretched SCL beyond `SMB_TLOW.TEXT`. Set only when `RECOV.TOUT_STOP` = 1; with `TOUT_STOP` = 0 there is only the event `INTR_STAT.TEXT_TOUT` and the transfer continues."
+        },
+        {
+          "name": "BLK_ERR",
+          "bits": "[8]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The byte count received in a block read exceeded `SMB_CTRL.BLK_MAX`. The controller NACKed the count byte and sent a STOP."
+        },
+        {
+          "name": "PEC_ERR",
+          "bits": "[7]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The PEC byte received by the controller was wrong. Recorded only; the transfer ends normally."
+        },
+        {
+          "name": "BUS_ERR",
+          "bits": "[6]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Aborted by a bus error. The controller released the bus immediately, without a STOP."
+        },
+        {
+          "name": "SCL_TOUT",
+          "bits": "[5]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Abort due to SCL timeout. With `RECOV.TOUT_STOP` = 0 the controller releases the bus immediately without a STOP. With `TOUT_STOP` = 1 it ends the byte and sends a STOP; if SCL still does not go high, it releases the bus after another `TOUT_VAL`."
+        },
+        {
+          "name": "CMD_ERR",
+          "bits": "[4]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Aborted by a command sequence error."
+        },
+        {
+          "name": "USER_ABORT",
+          "bits": "[3]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Aborted by software: `CTRL.ABORT` = 1 was written, or `CTRL.CTRL_EN` was cleared while the controller owned the bus or waited for the bus to send a START."
+        },
+        {
+          "name": "ARB_LOST",
+          "bits": "[2]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Arbitration lost, or a START, Sr or STOP sent by the IP did not appear on the bus within the time limit."
+        },
+        {
+          "name": "NACK_DATA",
+          "bits": "[1]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "A data byte was NACKed and the command had no `NAKOK`."
+        },
+        {
+          "name": "NACK_ADDR",
+          "bits": "[0]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "An address byte was NACKed, usually because no target has that address."
+        }
+      ],
+      "configurations": "When `SMBUS_EN` = 0, bits `PEC_ERR`, `BLK_ERR`, `TEXT_TOUT` and `CEXT_TOUT` always read as 0."
+    },
+    {
+      "name": "TSTAT",
+      "long_name": "Target Status Register",
+      "offset": "0x03C",
+      "purpose": "Reports which address the target ACKed last, in which direction, and whether a Device ID sequence is in progress.",
+      "usage_constraints": [
+        "All fields except `DEVID_ACTIVE` are updated whenever the target ACKs one of its addresses or the general call. The Device ID, ARA and ARP sequences do not update them.",
+        "Writes are ignored."
+      ],
+      "fields": [
+        {
+          "name": "SLOT",
+          "bits": "[13:12]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Index of the 7-bit address that matched: 0 = `ADDR0`, 1 = `ADDR1`, 2 = `ADDR2`, 3 = `ADDR3`. 0 when `GC` = 1 or `A10` = 1."
+        },
+        {
+          "name": "A10",
+          "bits": "[11]",
+          "access": "RO",
+          "reset": 0,
+          "description": "The last address was the 10-bit address `TADDR10.ADDR`. `MATCH_ADDR` is then `{0b11110, ADDR[9:8]}`."
+        },
+        {
+          "name": "DEVID_ACTIVE",
+          "bits": "[10]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Device ID sequence in progress. 1 from the ACK of the address byte that follows `0xF8`. Returns to 0 at the STOP, or earlier: when `0xF8` appears again, or when a Repeated START is followed by an address other than `0xF9`."
+        },
+        {
+          "name": "ADDR1_HIT",
+          "bits": "[9]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Whether the last address matched `TADDR.ADDR1`. This bit covers slot 1 only; use `SLOT`, `GC` and `A10` to tell exactly which address matched.",
+          "values": {
+            "0": "Not `ADDR1`: it can be `ADDR0`, `ADDR2`, `ADDR3`, the 10-bit address or the general call.",
+            "1": "Matched `TADDR.ADDR1` (`SLOT` = 1)."
+          }
+        },
+        {
+          "name": "GC",
+          "bits": "[8]",
+          "access": "RO",
+          "reset": 0,
+          "description": "General call. 1 when the last address was the general call address."
+        },
+        {
+          "name": "RW",
+          "bits": "[7]",
+          "access": "RO",
+          "reset": 0,
+          "description": "R/W bit of the last address.",
+          "values": {
+            "0": "The external controller writes to the IP.",
+            "1": "The external controller reads from the IP."
+          }
+        },
+        {
+          "name": "MATCH_ADDR",
+          "bits": "[6:0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Last 7-bit address ACKed by the target."
+        }
+      ]
+    },
+    {
+      "name": "TIM_SCL",
+      "long_name": "F/S SCL Timing Register",
+      "offset": "0x040",
+      "purpose": "Sets the SCL low and high times generated by the controller in F/S-mode, which set the bus speed.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0; while `CTRL.EN` = 1, writes are ignored without error.",
+        "Unit: `I2C_CLK` cycles. `SCL_LOW` = 0 is used as 1; `SCL_HIGH` = 0 and 1 are used as 2. `SCL_LOW` should be ≥ `TIM_DAT.THD_DAT` + 2. If it is smaller, the hardware extends the SCL low phase to `THD_DAT` + 2 cycles, so the bus works but is slower than the programmed value."
+      ],
+      "attributes": "Reset values in decimal: `SCL_HIGH` = 490, `SCL_LOW` = 500. These values suit Standard-mode with `I2C_CLK` = 100 MHz.",
+      "fields": [
+        {
+          "name": "SCL_HIGH",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": 490,
+          "description": "SCL high time: the number of cycles the controller leaves SCL high, counted from the observed rising edge. Actual tHIGH ≈ (`SCL_HIGH` + LAT) × T + t_f, with LAT = `FILTER.SPKLEN_FS` + `SYNC_STAGES` + 1."
+        },
+        {
+          "name": "SCL_LOW",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": 500,
+          "description": "SCL low time: the number of cycles the controller holds SCL low, counted from the observed falling edge. Actual tLOW ≈ (`SCL_LOW` + LAT) × T + t_r."
+        }
+      ]
+    },
+    {
+      "name": "TIM_STA",
+      "long_name": "F/S START Timing Register",
+      "offset": "0x044",
+      "purpose": "Sets the START hold time and the Repeated START setup time in F/S-mode.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Unit: `I2C_CLK` cycles. A value of 0 is used as 1."
+      ],
+      "attributes": "Reset values in decimal: `TSU_STA` = 470, `THD_STA` = 400. These values suit Standard-mode with `I2C_CLK` = 100 MHz.",
+      "fields": [
+        {
+          "name": "TSU_STA",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": 470,
+          "description": "Repeated START setup time (tSU;STA): cycles from the SCL rising edge until the controller pulls SDA low to form an Sr. Recommended: `ceil(tSU;STA / T)`."
+        },
+        {
+          "name": "THD_STA",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": 400,
+          "description": "START hold time (tHD;STA): cycles from the SDA falling edge (START or Sr) until the controller pulls SCL low. Recommended: `ceil(tHD;STA / T)`."
+        }
+      ]
+    },
+    {
+      "name": "TIM_STO",
+      "long_name": "F/S STOP Timing Register",
+      "offset": "0x048",
+      "purpose": "Sets the STOP setup time and the minimum bus free time between a STOP and a START.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Unit: `I2C_CLK` cycles. A value of 0 is used as 1."
+      ],
+      "attributes": "Reset values in decimal: `TBUF` = 470, `TSU_STO` = 400. These values suit Standard-mode with `I2C_CLK` = 100 MHz.",
+      "fields": [
+        {
+          "name": "TBUF",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": 470,
+          "description": "Bus free time (tBUF): minimum cycles from the detected STOP to the next START sent by the controller. Also used in Hs-mode, because the bus always returns to F/S-mode after a STOP. Recommended: `ceil(tBUF / T)`."
+        },
+        {
+          "name": "TSU_STO",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": 400,
+          "description": "STOP setup time (tSU;STO): cycles from the SCL rising edge until the controller releases SDA to form a STOP. Recommended: `ceil(tSU;STO / T)`."
+        }
+      ]
+    },
+    {
+      "name": "TIM_DAT",
+      "long_name": "F/S Data Timing Register",
+      "offset": "0x04C",
+      "purpose": "Sets the data hold time and the data setup time after clock stretching, in F/S-mode.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Unit: `I2C_CLK` cycles. A value of 0 is used as 1."
+      ],
+      "attributes": "Reset values in decimal: `TSU_DAT` = 125, `THD_DAT` = 30. These values suit Standard-mode with `I2C_CLK` = 100 MHz.",
+      "fields": [
+        {
+          "name": "TSU_DAT",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": 125,
+          "description": "Data setup time after stretching (tSU;DAT): when the IP target stretches the clock, the number of cycles data must be stable on SDA before the target releases SCL. Recommended: `ceil((tSU;DAT + t_r) / T)`."
+        },
+        {
+          "name": "THD_DAT",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": 30,
+          "description": "Data hold time (tHD;DAT): cycles from the observed SCL falling edge until the IP (controller or target) changes SDA. Actual tHD;DAT ≈ (LAT + `THD_DAT` + 1) × T, so the value to program is `ceil(tHD;DAT / T)` − LAT."
+        }
+      ]
+    },
+    {
+      "name": "HS_TIM_SCL",
+      "long_name": "Hs SCL Timing Register",
+      "offset": "0x050",
+      "purpose": "Sets the SCL low and high times generated by the controller in Hs-mode.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "The IP uses this register instead of `TIM_SCL` while the bus is in Hs-mode (`STATUS.HS_ACTIVE` = 1). Meaning and formulas as for `TIM_SCL`, with LAT = `FILTER.SPKLEN_HS` + `SYNC_STAGES` + 1.",
+        "Unit: `I2C_CLK` cycles. `SCL_LOW` = 0 is used as 1; `SCL_HIGH` = 0 and 1 are used as 2. `SCL_LOW` should be ≥ `HS_TIM_DAT.THD_DAT` + 2; if it is smaller, the hardware uses `THD_DAT` + 2. The I2C specification recommends a high:low ratio of 1:2 in Hs-mode."
+      ],
+      "attributes": "Reset values in decimal: `SCL_HIGH` = 5, `SCL_LOW` = 17. These values suit Hs-mode with `I2C_CLK` = 100 MHz: f_SCL is at most 3.33 MHz.",
+      "fields": [
+        {
+          "name": "SCL_HIGH",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": 5,
+          "description": "SCL high time in Hs-mode."
+        },
+        {
+          "name": "SCL_LOW",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": 17,
+          "description": "SCL low time in Hs-mode."
+        }
+      ]
+    },
+    {
+      "name": "HS_TIM_STA",
+      "long_name": "Hs START Timing Register",
+      "offset": "0x054",
+      "purpose": "Sets the START hold time and the Repeated START setup time in Hs-mode.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Meaning as for `TIM_STA`. Unit: `I2C_CLK` cycles. A value of 0 is used as 1."
+      ],
+      "attributes": "Reset values in decimal: `TSU_STA` = 16, `THD_STA` = 16. These values suit Hs-mode with `I2C_CLK` = 100 MHz.",
+      "fields": [
+        {
+          "name": "TSU_STA",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": 16,
+          "description": "Repeated START setup time in Hs-mode."
+        },
+        {
+          "name": "THD_STA",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": 16,
+          "description": "Repeated START hold time in Hs-mode."
+        }
+      ]
+    },
+    {
+      "name": "HS_TIM_STO",
+      "long_name": "Hs STOP Timing Register",
+      "offset": "0x058",
+      "purpose": "Sets the STOP setup time in Hs-mode.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Meaning as for `TIM_STO.TSU_STO`. There is no tBUF field: the bus always returns to F/S-mode after a STOP, so tBUF always comes from `TIM_STO.TBUF`. Unit: `I2C_CLK` cycles. A value of 0 is used as 1."
+      ],
+      "attributes": "Reset value in decimal: `TSU_STO` = 16. This value suits Hs-mode with `I2C_CLK` = 100 MHz.",
+      "fields": [
+        {
+          "name": "TSU_STO",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": 16,
+          "description": "STOP setup time in Hs-mode."
+        }
+      ]
+    },
+    {
+      "name": "HS_TIM_DAT",
+      "long_name": "Hs Data Timing Register",
+      "offset": "0x05C",
+      "purpose": "Sets the data hold time and the data setup time after clock stretching, in Hs-mode.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Meaning as for `TIM_DAT`. In Hs-mode, the actual tHD;DAT must be ≤ 70 ns with a bus load up to 100 pF (3.4 MHz) and ≤ 150 ns with 400 pF (1.7 MHz). Unit: `I2C_CLK` cycles. A value of 0 is used as 1."
+      ],
+      "attributes": "Reset values in decimal: `TSU_DAT` = 9, `THD_DAT` = 1. These values suit Hs-mode with `I2C_CLK` = 100 MHz.",
+      "fields": [
+        {
+          "name": "TSU_DAT",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": 9,
+          "description": "Data setup time after stretching in Hs-mode."
+        },
+        {
+          "name": "THD_DAT",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Data hold time in Hs-mode."
+        }
+      ]
+    },
+    {
+      "name": "FILTER",
+      "long_name": "Spike Filter Register",
+      "offset": "0x060",
+      "purpose": "Sets the maximum width of the spikes removed by the input filter, separately for F/S-mode and Hs-mode.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "The input path latency is LAT = `SPKLEN` + `SYNC_STAGES` + 1 `I2C_CLK` cycles, where `SPKLEN` is the field in use and `SYNC_STAGES` is 2, or 3 when `PARAM.SYNC3` = 1. All timing formulas depend on this value, so recompute the timing registers after changing `FILTER`.",
+        "While `CTRL.EN` = 0, the filter still runs with `SPKLEN_FS` so that `BUSMON.SCL_F` and `BUSMON.SDA_F` always reflect the bus levels.",
+        "A new value takes effect from the next level change of SCL or SDA; a count in progress uses the old value.",
+        "Although locked while `CTRL.EN` = 1, this register still uses the `CFG_BUSY` handshake, because the filter also runs while `CTRL.EN` = 0."
+      ],
+      "fields": [
+        {
+          "name": "SPKLEN_HS",
+          "bits": "[15:8]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Hs-mode spike width, in `I2C_CLK` cycles. Pulses of ≤ `SPKLEN_HS` cycles are removed. Recommended: `ceil(10 ns / T)`. A value of 0 disables the filter."
+        },
+        {
+          "name": "SPKLEN_FS",
+          "bits": "[7:0]",
+          "access": "RW",
+          "reset": 5,
+          "description": "F/S-mode spike width, in `I2C_CLK` cycles. Recommended: `ceil(50 ns / T)`. A value of 0 disables the filter."
+        }
+      ]
+    },
+    {
+      "name": "TIMEOUT",
+      "long_name": "SCL Low Timeout Register",
+      "offset": "0x064",
+      "purpose": "Enables detection of SCL held low for too long, and sets its threshold.",
+      "usage_constraints": [
+        "Can be written at any time; the register is not locked.",
+        "`TOUT_VAL` must be longer than the longest legal SCL-low interval on the bus, including intervals in which the IP holds SCL while waiting for software.",
+        "When the timeout occurs, the target returns to idle and releases SCL and SDA. A controller that owns the bus aborts the transfer: without a STOP when `RECOV.TOUT_STOP` = 0, with a STOP when `TOUT_STOP` = 1.",
+        "The unit is one `I2C_CLK` cycle. In an IP with `ASYNC_CLK` = 0, `I2C_CLK` is `PCLK`. This rule applies to every timing register of the IP.",
+        "The threshold is read only when a count starts. A write to `TOUT_VAL` while SCL is low takes effect from the next time SCL goes low."
+      ],
+      "sections": [
+        {
+          "title": "Recommendation",
+          "body": "Enable the timeout in every application, with a threshold of 25 to 35 ms, so that the IP cannot hang forever when a faulty device holds SCL low."
+        }
+      ],
+      "fields": [
+        {
+          "name": "TOUT_EN",
+          "bits": "[31]",
+          "access": "RW",
+          "reset": 0,
+          "description": "SCL timeout detection enable. Does not affect `RECOV.SDA_TOUT_EN` and `RECOV.BFT`.",
+          "values": {
+            "0": "Disabled.",
+            "1": "Enabled."
+          }
+        },
+        {
+          "name": "TOUT_VAL",
+          "bits": "[23:0]",
+          "access": "RW",
+          "reset": "0x3567E0",
+          "description": "Timeout threshold: number of consecutive SCL-low cycles that sets `INTR_STAT.SCL_TOUT`; also the threshold of `RECOV.SDA_TOUT_EN` and the unit of `RECOV.BFT`, even when `TOUT_EN` = 0. The reset value 3 500 000 corresponds to 35 ms at 100 MHz. For SMBus, 30 ms is recommended (`0x2DC6C0` at 100 MHz)."
+        }
+      ]
+    },
+    {
+      "name": "BUSIDLE",
+      "long_name": "Bus Idle Threshold Register",
+      "offset": "0x068",
+      "purpose": "Sets how long SCL = SDA = 1 must last for the IP to treat the bus as free when it has not seen a STOP, for example just after the IP is enabled.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Must exceed the longest tHIGH on the bus, including that of other controllers, in `I2C_CLK` cycles, plus a margin. A smaller value can make the IP mistake an SCL high phase for a free bus and send a START into another controller's transaction.",
+        "Has an effect only while `STATUS.BUS_BUSY` = 1. After a STOP, `TIM_STO.TBUF` alone sets the wait before the next START, even when `IDLE_VAL` is smaller.",
+        "When the threshold is reached, the IP also returns the bus to F/S-mode and restarts the bit count, so the next START is handled as after a STOP."
+      ],
+      "fields": [
+        {
+          "name": "IDLE_VAL",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": 5500,
+          "description": "Bus idle threshold, in `I2C_CLK` cycles. The reset value 5500 (`0x157C`) is 55 µs at `I2C_CLK` = 100 MHz: the SMBus tHIGH limit of 50 µs plus 10 %. It covers every speed from Standard-mode up."
+        }
+      ]
+    },
+    {
+      "name": "DEVID",
+      "long_name": "Device ID Register",
+      "offset": "0x06C",
+      "reset": "`DEVID_RST`",
+      "purpose": "Holds the 24-bit value that the target returns in the Device ID sequence.",
+      "usage_constraints": "Do not write while `TSTAT.DEVID_ACTIVE` = 1. Each Device ID byte is taken from the register when the target loads that byte, so a write during the sequence can make the controller read three bytes from two different values.",
+      "configurations": "The reset value is set by parameter `DEVID_RST` at integration.",
+      "fields": [
+        {
+          "name": "MANUF",
+          "bits": "[23:12]",
+          "access": "RW",
+          "reset": "`DEVID_RST[23:12]`",
+          "description": "Manufacturer ID, 12 bits. Sent in the first byte and the upper half of the second byte."
+        },
+        {
+          "name": "PART",
+          "bits": "[11:3]",
+          "access": "RW",
+          "reset": "`DEVID_RST[11:3]`",
+          "description": "Part ID, 9 bits."
+        },
+        {
+          "name": "REV",
+          "bits": "[2:0]",
+          "access": "RW",
+          "reset": "`DEVID_RST[2:0]`",
+          "description": "Die revision, 3 bits."
+        }
+      ]
+    },
+    {
+      "name": "BUSMON",
+      "long_name": "Bus Monitor and Override Register",
+      "offset": "0x070",
+      "purpose": "Reports the actual SCL and SDA levels and the IP output state, and lets software drive the two lines directly while the IP is disabled.",
+      "usage_constraints": [
+        "The override is active when `CTRL.EN` = 0 and `OVRD_EN` = 1: then `scl_oe_o` = NOT `SCL_OVRD` and `sda_oe_o` = NOT `SDA_OVRD`. While `CTRL.EN` = 1, the override is ignored.",
+        "When disabling the override, keep `SCL_OVRD` = `SDA_OVRD` = 1 so that the next enable does not pull a line unintentionally.",
+        "Change only one of the bits `SCL_OVRD` and `SDA_OVRD` per write. The two bits cross the clock boundary separately, without the `CFG_BUSY` handshake; if one write changes both, the order in which the two lines change is not guaranteed. Between two writes, wait at least (`SYNC_STAGES` + 2) `I2C_CLK` cycles."
+      ],
+      "attributes": "The reset value assumes both lines are high. `SCL_F` and `SDA_F` always reflect the actual bus levels.",
+      "fields": [
+        {
+          "name": "SDA_OVRD",
+          "bits": "[10]",
+          "access": "RW",
+          "reset": 1,
+          "description": "SDA level under override.",
+          "values": {
+            "0": "Pull SDA low.",
+            "1": "Release SDA."
+          }
+        },
+        {
+          "name": "SCL_OVRD",
+          "bits": "[9]",
+          "access": "RW",
+          "reset": 1,
+          "description": "SCL level under override.",
+          "values": {
+            "0": "Pull SCL low.",
+            "1": "Release SCL."
+          }
+        },
+        {
+          "name": "OVRD_EN",
+          "bits": "[8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Override enable. Effective only while `CTRL.EN` = 0.",
+          "values": {
+            "0": "Override disabled.",
+            "1": "Override enabled."
+          }
+        },
+        {
+          "name": "SDA_OE",
+          "bits": "[3]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Current value of `sda_oe_o`. 1 while the IP pulls SDA low."
+        },
+        {
+          "name": "SCL_OE",
+          "bits": "[2]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Current value of `scl_oe_o`. 1 while the IP pulls SCL low."
+        },
+        {
+          "name": "SDA_F",
+          "bits": "[1]",
+          "access": "RO",
+          "reset": 1,
+          "description": "SDA level after the synchronizer and filter."
+        },
+        {
+          "name": "SCL_F",
+          "bits": "[0]",
+          "access": "RO",
+          "reset": 1,
+          "description": "SCL level after the synchronizer and filter."
+        }
+      ]
+    },
+    {
+      "name": "DMA_CTRL",
+      "long_name": "DMA Control Register",
+      "offset": "0x074",
+      "purpose": "Enables the DMA channel, selects the FIFO it serves, the flow-control mode and the handling of DMAC end events, and withdraws a pending request.",
+      "usage_constraints": [
+        "The register is updated only when `PSTRB[0]` = 1.",
+        "`SEL`, `PFC` and `END_EN` are locked: they are updated only if, at the time of the write, `EN` = 0 and `DMA_STAT.BUSY` = 0. Otherwise the write to these three fields is ignored, while `EN` and `CLR` still take effect. With the channel disabled, `SEL`, `PFC`, `END_EN` and `EN` = 1 can be written in one access.",
+        "To change the served FIFO, first write `EN` = 0 and stop the DMAC channel, then clear a pending request with `CLR`.",
+        "The two channels must not serve the same FIFO: writing `EN` = 1 is ignored when `SEL` after this write equals `DMA1_CTRL.SEL`, and channel 1 is enabled or still busy (`DMA1_CTRL.EN` = 1 or `DMA1_STAT.BUSY` = 1). When the `SEL` values differ, the state of channel 1 has no influence."
+      ],
+      "fields": [
+        {
+          "name": "SEL",
+          "bits": "[5:4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "FIFO served by the DMA channel. Clear `DMA_STAT.DONE` before changing this field.",
+          "values": {
+            "0b00": "CMD FIFO. The DMAC writes `CMD` (`0x01C`).",
+            "0b01": "CRX FIFO. The DMAC reads `CRXDATA` (`0x020`).",
+            "0b10": "TTX FIFO. The DMAC writes `TTXDATA` (`0x024`).",
+            "0b11": "TRX FIFO. The DMAC reads `TRXDATA` (`0x028`)."
+          }
+        },
+        {
+          "name": "CLR",
+          "bits": "[3]",
+          "access": "WO",
+          "reset": 0,
+          "description": "Withdraw DMA request. Write 1 while a request awaits its ack: `dma_req_o` falls in the next cycle and the channel returns to idle without setting `DONE` or `DENY`. No effect when no request is pending, or when the DMAC acks in the same cycle. Reads as 0."
+        },
+        {
+          "name": "END_EN",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Handling of DMAC end events.",
+          "values": {
+            "0": "An end event is only recorded in `DMA_STAT.END`.",
+            "1": "An end event completes the channel when `EN` = 1, like `LAST_OKAY`."
+          }
+        },
+        {
+          "name": "PFC",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Peripheral flow control. Effective only when `SEL` selects CRX or TRX; when `SEL` selects CMD or TTX, the channel works as with `PFC` = 0.",
+          "values": {
+            "0": "The DMAC is the flow controller: it knows the total element count and signals the last transfer with `LAST_OKAY`.",
+            "1": "The IP is the flow controller: it signals the last element with `LAST_SINGLE` or `LAST_BLOCK`, at the byte with `CRXDATA.LAST` = 1 or at the TRX end entry."
+          }
+        },
+        {
+          "name": "EN",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "DMA channel enable. Hardware clears this bit when the channel completes, on a soft reset, and when the controller aborts a transfer while `SEL` = CMD.",
+          "values": {
+            "0": "The channel issues no new request. A pending request, if any, is kept until the DMAC acks it or software writes `CLR`.",
+            "1": "The channel issues requests according to the state of the selected FIFO."
+          }
+        }
+      ]
+    },
+    {
+      "name": "DMA_BLK",
+      "long_name": "DMA Block Size Register",
+      "offset": "0x078",
+      "purpose": "Sets the number of elements in a `BLOCK` request.",
+      "usage_constraints": [
+        "Same lock condition as `DMA_CTRL.SEL`: updated only while `DMA_CTRL.EN` = 0 and `DMA_STAT.BUSY` = 0. The register is updated only when `PSTRB[0]` = 1.",
+        "Must equal the block size configured in the DMAC.",
+        "When `DMA_CTRL.SEL` = TRX, the value must be ≤ `TFIFO_DEPTH − 1`, preferably ≤ `TFIFO_DEPTH` / 2. The TRX FIFO holds at most `TFIFO_DEPTH − 1` entries before the transaction ends, so a block of `TFIFO_DEPTH` elements never becomes available."
+      ],
+      "fields": [
+        {
+          "name": "BLK",
+          "bits": "[5:0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Block size. 0: the channel uses only `SINGLE` and `LAST_SINGLE`. A value larger than the depth of the selected FIFO (`FIFO_DEPTH` for CMD and CRX, `TFIFO_DEPTH` for TTX and TRX) is used as that depth; the register still reads back the value written."
+        }
+      ]
+    },
+    {
+      "name": "DMA_STAT",
+      "long_name": "DMA Status Register",
+      "offset": "0x07C",
+      "purpose": "Reports the handshake state of the DMA channel and the events that have occurred.",
+      "usage_constraints": [
+        "Clear `DONE`, `DENY` and `END` by writing 1. A hardware set wins over a software clear in the same cycle.",
+        "A soft reset clears `DONE`, `DENY` and `END` but does not affect `BUSY` and `REQ`, because a handshake in progress continues."
+      ],
+      "fields": [
+        {
+          "name": "END",
+          "bits": "[24]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "End event received. Set on every DMAC end event (`dma_end_req_i`), whatever the value of `DMA_CTRL.END_EN`. Informational; does not generate an interrupt."
+        },
+        {
+          "name": "DENY",
+          "bits": "[16]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "`DENY` received. Set when the DMAC returns `ack_type` = `DENY` for at least one request. Informational; does not generate an interrupt."
+        },
+        {
+          "name": "DONE",
+          "bits": "[8]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Channel done. Set together with `INTR_STAT.DMA_DONE` when the DMA operation ends; `DMA_CTRL.EN` is cleared at the same time. `SEL` of the channel decides whether `DMA_DONE` drives `irq_ctrl_o` or `irq_tgt_o`, so clear this bit before changing `SEL`."
+        },
+        {
+          "name": "BUSY",
+          "bits": "[1]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Handshake in progress.",
+          "values": {
+            "0": "Handshake idle. The channel configuration is writable while `DMA_CTRL.EN` = 0.",
+            "1": "The channel is waiting for the DMAC ack, or for the DMAC to drop the ack."
+          }
+        },
+        {
+          "name": "REQ",
+          "bits": "[0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Request awaiting ack. Current value of `dma_req_o`."
+        }
+      ]
+    },
+    {
+      "name": "TADDR2",
+      "long_name": "Target Address Register 2",
+      "offset": "0x080",
+      "purpose": "Sets the third and fourth 7-bit addresses the target answers.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Matching rules and reserved ranges as for `TADDR`."
+      ],
+      "fields": [
+        {
+          "name": "ADDR3_EN",
+          "bits": "[15]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables `ADDR3`."
+        },
+        {
+          "name": "ADDR3",
+          "bits": "[14:8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Fourth 7-bit address."
+        },
+        {
+          "name": "ADDR2_EN",
+          "bits": "[7]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables `ADDR2`."
+        },
+        {
+          "name": "ADDR2",
+          "bits": "[6:0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Third 7-bit address."
+        }
+      ]
+    },
+    {
+      "name": "TMASK",
+      "long_name": "Target Address Mask Register",
+      "offset": "0x084",
+      "purpose": "Sets the masks of the four 7-bit addresses, so that one address matches a set of related addresses.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Mask bit 1: the corresponding address bit is not compared. Reserved addresses `0x00`–`0x07` and `0x78`–`0x7F` never match, not even through a mask.",
+        "The address actually received is in `TSTAT.MATCH_ADDR` and in the TRX address entry."
+      ],
+      "fields": [
+        {
+          "name": "MASK3",
+          "bits": "[30:24]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Mask of `ADDR3`."
+        },
+        {
+          "name": "MASK2",
+          "bits": "[22:16]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Mask of `ADDR2`."
+        },
+        {
+          "name": "MASK1",
+          "bits": "[14:8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Mask of `ADDR1`."
+        },
+        {
+          "name": "MASK0",
+          "bits": "[6:0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Mask of `ADDR0`. Must be 0 when ARP or the ARA response is used."
+        }
+      ]
+    },
+    {
+      "name": "TADDR10",
+      "long_name": "Target 10-bit Address Register",
+      "offset": "0x088",
+      "purpose": "Sets one 10-bit address the target answers.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0."
+      ],
+      "fields": [
+        {
+          "name": "EN",
+          "bits": "[15]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables the 10-bit address.",
+          "values": {
+            "0": "The target NACKs every `1111_0xx` byte.",
+            "1": "The target answers the 10-bit address `ADDR`."
+          }
+        },
+        {
+          "name": "ADDR",
+          "bits": "[9:0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "10-bit address."
+        }
+      ]
+    },
+    {
+      "name": "TACK",
+      "long_name": "Target Acknowledge Control Register",
+      "offset": "0x08C",
+      "purpose": "Lets software inspect the held byte and decide between ACK and NACK.",
+      "usage_constraints": [
+        "A write takes effect only when `HOLD` = 1 and `PSTRB[0]` = 1. `HOLD` returns to 0 right after an accepted write. A byte lane whose strobe is 0 is taken as 0: a write with only `PSTRB[0]` = 1 gives `CNT` = 0. A write without `PSTRB[0]` is ignored. A soft reset releases SCL and returns `HOLD` to 0.",
+        "Bits `NACK`, `PEC`, `LAST` and field `CNT` are commands for the held byte and the bytes after it, up to the next S/Sr/P or the next hold. They read as 0."
+      ],
+      "fields": [
+        {
+          "name": "HOLD",
+          "bits": "[31]",
+          "access": "RO",
+          "reset": 0,
+          "description": "The target is holding SCL before the ACK bit and waits for a `TACK` write."
+        },
+        {
+          "name": "DATA",
+          "bits": "[23:16]",
+          "access": "RO",
+          "reset": 0,
+          "description": "The byte being held. Valid only when `HOLD` = 1."
+        },
+        {
+          "name": "CNT",
+          "bits": "[15:8]",
+          "access": "WO",
+          "reset": 0,
+          "description": "Number of following data bytes that are ACKed automatically before the target holds again (or before the PEC byte, or before it starts to NACK, depending on `PEC` and `LAST`)."
+        },
+        {
+          "name": "LAST",
+          "bits": "[2]",
+          "access": "WO",
+          "reset": 0,
+          "description": "After `CNT` bytes, NACK every further byte instead of holding again."
+        },
+        {
+          "name": "PEC",
+          "bits": "[1]",
+          "access": "WO",
+          "reset": 0,
+          "description": "The byte right after the `CNT` bytes is the PEC: the hardware ACKs it if correct, or NACKs it and sets `PEC_ERR` if wrong; bytes after the PEC are NACKed. Ignored when `SMB_CTRL.SMBUS` = 0."
+        },
+        {
+          "name": "NACK",
+          "bits": "[0]",
+          "access": "WO",
+          "reset": 0,
+          "description": "Decision for the held byte.",
+          "values": {
+            "0": "ACK the byte and push it into the TRX FIFO.",
+            "1": "NACK and discard the byte; the following bytes are also NACKed up to the next S/Sr/P. `CNT`, `PEC`, `LAST` are ignored."
+          }
+        }
+      ]
+    },
+    {
+      "name": "SMB_CTRL",
+      "long_name": "SMBus Control Register",
+      "offset": "0x090",
+      "purpose": "Enables the SMBus functions and selects their behaviour.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "When `SMBUS` = 0 the other bits have no effect."
+      ],
+      "configurations": "Present when parameter `SMBUS_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "BLK_MAX",
+          "bits": "[23:16]",
+          "access": "RW",
+          "reset": "0xFF",
+          "description": "Largest block length accepted in a block read. SMBus 2.0: 32; SMBus 3.x: 255. A value of 0 accepts only an empty block (byte count 0)."
+        },
+        {
+          "name": "ALERT_OE",
+          "bits": "[7]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Allows the IP to pull the SMBALERT# pin low.",
+          "values": {
+            "0": "`smbalert_oe_o` is always 0.",
+            "1": "`smbalert_oe_o` = 1 when `SMB_ALERT.REQ` = 1 and `CTRL.EN` = `TGT_EN` = 1."
+          }
+        },
+        {
+          "name": "ZONE_PEC",
+          "bits": "[6]",
+          "access": "RW",
+          "reset": 0,
+          "description": "PMBus Zone Read: restart the PEC at every address byte `{0x28, R}`."
+        },
+        {
+          "name": "ARA_PEC",
+          "bits": "[5]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Append a PEC to the ARA response when the controller ACKs the address byte."
+        },
+        {
+          "name": "ARA_EN",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Hardware answers the Alert Response Address when `SMB_ALERT.REQ` = 1 and `TADDR.ADDR0_EN` = 1."
+        },
+        {
+          "name": "CEXT_EN",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables the tLOW:CEXT counter (controller)."
+        },
+        {
+          "name": "TEXT_EN",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables the tLOW:TEXT counter. It works in both roles: when the IP is the target, it measures the time the IP itself stretches; when the IP is the controller, it measures the time an external target stretches."
+        },
+        {
+          "name": "SMBUS",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables the SMBus functions.",
+          "values": {
+            "0": "Off. The IP works as a plain I2C interface; a command with `CMD.PEC` or `CMD.BLK` causes `CMD_ERR`.",
+            "1": "On. PEC, block transfers, extended timeouts and ARA are available."
+          }
+        }
+      ]
+    },
+    {
+      "name": "SMB_ALERT",
+      "long_name": "SMBus Alert Register",
+      "offset": "0x094",
+      "purpose": "Marks the device as needing service, so that the target answers the Alert Response Address and pulls the SMBALERT# pin low.",
+      "usage_constraints": [
+        "Hardware clears `REQ` when the IP has answered the ARA. Software can withdraw the request by writing 0. If both happen in the same cycle the result is 0."
+      ],
+      "configurations": "Present when parameter `SMBUS_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "REQ",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Service request. Effective only when `CTRL.EN` = `TGT_EN` = 1. While this bit and `SMB_CTRL.ARA_EN` are 1, the target ACKs a read of the Alert Response Address and sends `TADDR.ADDR0`. When `ADDR0_EN` = 0, the target NACKs that read and the bit stays 1. When `SMB_CTRL.ALERT_OE` = 1, the SMBALERT# pin is pulled low as long as the bit is 1."
+        }
+      ]
+    },
+    {
+      "name": "SMB_TLOW",
+      "long_name": "SMBus Clock Low Extend Register",
+      "offset": "0x098",
+      "purpose": "Sets the cumulative clock-low extension limits of SMBus.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "The unit is 256 `I2C_CLK` cycles. A value of 0 is used as 1."
+      ],
+      "configurations": "Present when parameter `SMBUS_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "CEXT",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": "0x0DBB",
+          "description": "tLOW:CEXT limit, per byte. The reset value corresponds to 9 ms at 100 MHz; the standard allows at most 10 ms."
+        },
+        {
+          "name": "TEXT",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": "0x249F",
+          "description": "tLOW:TEXT limit, from START to STOP. The reset value corresponds to 24 ms at 100 MHz; the standard allows at most 25 ms. This value is meant for the target role; the controller role may need a higher limit."
+        }
+      ]
+    },
+    {
+      "name": "RECOV",
+      "long_name": "Bus Recovery Configuration Register",
+      "offset": "0x09C",
+      "purpose": "Selects how the controller behaves after it aborts a transfer, how a stuck bus is detected and how it is recovered.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0."
+      ],
+      "fields": [
+        {
+          "name": "RSTLOW",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": "0x36EF",
+          "description": "SCL low time of an SMBus reset, in units of 256 cycles. The reset value corresponds to 36 ms at 100 MHz (standard: at least 35 ms)."
+        },
+        {
+          "name": "BFT",
+          "bits": "[6:5]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Limit on how long the controller waits for a free bus before it sends a START, as a multiple of `TIMEOUT.TOUT_VAL`. When the limit passes, the CMD FIFO is flushed and `CSTAT.BUS_TOUT` and `INTR_STAT.CMPL` are set. Needs no SMBus function and does not depend on `TIMEOUT.TOUT_EN`.",
+          "values": {
+            "0b00": "No limit.",
+            "0b01": "1 × `TOUT_VAL`.",
+            "0b10": "4 × `TOUT_VAL`.",
+            "0b11": "16 × `TOUT_VAL`."
+          }
+        },
+        {
+          "name": "SDA_TOUT_EN",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Detects SDA low for too long while SCL is high, with threshold `TIMEOUT.TOUT_VAL`. When this happens, only `INTR_STAT.SDA_TOUT` is set. Needs no SMBus function and does not depend on `TIMEOUT.TOUT_EN`."
+        },
+        {
+          "name": "CMD_LOCK",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": "0",
+          "description": "Locks the CMD FIFO after the hardware aborts a transfer. Set it to 1.",
+          "values": {
+            "0": "The CMD FIFO is flushed once and accepts commands again at once. Commands of the old transfer that software or the DMA writes late can be executed.",
+            "1": "After the flush, the CMD FIFO discards every entry written until software writes `CTRL.CMD_FLUSH` = 1. The lock state is in `STATUS.CMD_LOCKED`."
+          }
+        },
+        {
+          "name": "BC_RST",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Automatically perform an SMBus reset when a bus clear fails to free SDA. `CSTAT.BC_FAIL` then gives the result after the SMBus reset. Applies to both values of `BC_EARLY`."
+        },
+        {
+          "name": "BC_EARLY",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Bus clear method.",
+          "values": {
+            "0": "Always send nine SCL pulses and then a STOP, one round.",
+            "1": "Round one sends the STOP as soon as SDA goes high. If the bus is still not free, round two sends all nine pulses and then a STOP."
+          }
+        },
+        {
+          "name": "TOUT_STOP",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Controller reaction to `SCL_TOUT`, `TEXT_TOUT` or `CEXT_TOUT`.",
+          "values": {
+            "0": "`SCL_TOUT`: release the bus immediately, no STOP. `TEXT_TOUT`, `CEXT_TOUT`: report the event only.",
+            "1": "End the current byte and send a STOP."
+          }
+        }
+      ],
+      "configurations": "Present in every configuration, also when `SMBUS_EN` = 0. All fields then still work, but `TOUT_STOP` applies to `SCL_TOUT` only, because `TEXT_TOUT` and `CEXT_TOUT` do not exist."
+    },
+    {
+      "name": "PEC_STAT",
+      "long_name": "PEC Status Register",
+      "offset": "0x0A0",
+      "purpose": "Reports the values of the last failed PEC check.",
+      "usage_constraints": [
+        "Updated only when `INTR_STAT.PEC_ERR` is set. A soft reset clears it.",
+        "Writes are ignored."
+      ],
+      "configurations": "Present when parameter `SMBUS_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "SRC",
+          "bits": "[16]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Role that received the wrong PEC.",
+          "values": {
+            "0": "Controller.",
+            "1": "Target."
+          }
+        },
+        {
+          "name": "RECV",
+          "bits": "[15:8]",
+          "access": "RO",
+          "reset": 0,
+          "description": "PEC byte received."
+        },
+        {
+          "name": "CALC",
+          "bits": "[7:0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "PEC computed by hardware."
+        }
+      ]
+    },
+    {
+      "name": "ARP_CTRL",
+      "long_name": "ARP Control Register",
+      "offset": "0x0A4",
+      "purpose": "Selects the ARP device type presented by the target.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "Requires `SMB_CTRL.SMBUS` = 1. Set `TADDR.ADDR0`, `ADDR0_EN` and `UDID0`–`UDID3` before setting `CTRL.EN`."
+      ],
+      "configurations": "Present when parameter `ARP_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "DEF_ADDR",
+          "bits": "[14:8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Default address to which the device returns after a Reset device command when `DEF_EN` = 1."
+        },
+        {
+          "name": "DEF_EN",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": 0,
+          "description": "A default address exists.",
+          "values": {
+            "0": "After Reset device, `ADDR0_EN` = 0 (the device has no address).",
+            "1": "After Reset device, `ADDR0` = `DEF_ADDR` and `ADDR0_EN` = 1."
+          }
+        },
+        {
+          "name": "PTA",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Persistent Target Address: the Reset device command does not remove the assigned address."
+        },
+        {
+          "name": "MODE",
+          "bits": "[1:0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "ARP device type.",
+          "values": {
+            "0b00": "Off. Address `0x61` is not answered.",
+            "0b01": "Answers only the directed Get UDID command; fixed address.",
+            "0b10": "Full ARP with a fixed, discoverable address. An Assign address command is ACKed and sets `AR`, but the address does not change.",
+            "0b11": "Full ARP with an assignable address."
+          }
+        }
+      ]
+    },
+    {
+      "name": "ARP_STAT",
+      "long_name": "ARP Status Register",
+      "offset": "0x0A8",
+      "purpose": "Reports the ARP flags of the device and the ARP commands executed.",
+      "usage_constraints": [
+        "Clear bits by writing 1. A hardware set wins over a software clear in the same cycle. A soft reset clears `AR` and bits [12:8]; `ADDR` and `AV` do not change, because they follow `TADDR`.",
+        "`INTR_STAT.ARP` is set whenever one of bits [12:8] is set."
+      ],
+      "configurations": "Present when parameter `ARP_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "ADDR",
+          "bits": "[22:16]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Current address of the device. Equals `TADDR.ADDR0`."
+        },
+        {
+          "name": "REJ",
+          "bits": "[12]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "An ARP command was rejected: wrong or missing PEC, wrong byte count, or an address that must not be assigned. A UDID mismatch does not set this bit, because that command is meant for another device."
+        },
+        {
+          "name": "ASSIGN",
+          "bits": "[11]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "An Assign address command was accepted. The address changes only when `ARP_CTRL.MODE` = 3."
+        },
+        {
+          "name": "UDID",
+          "bits": "[10]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The UDID was sent completely."
+        },
+        {
+          "name": "RST",
+          "bits": "[9]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "A Reset device command was executed."
+        },
+        {
+          "name": "PREP",
+          "bits": "[8]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "A Prepare to ARP command was executed."
+        },
+        {
+          "name": "AR",
+          "bits": "[1]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Address Resolved flag."
+        },
+        {
+          "name": "AV",
+          "bits": "[0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Address Valid flag. Equals `TADDR.ADDR0_EN`."
+        }
+      ]
+    },
+    {
+      "name": "CXFER",
+      "long_name": "Controller Transfer Count Register",
+      "offset": "0x0AC",
+      "purpose": "Reports the number of bytes transferred in the last part of the transfer.",
+      "usage_constraints": [
+        "Updated when the controller leaves the bus: together with `CMPL`, `ARB_LOST`, `SCL_TOUT` or `BUS_ERR`. The value is held until the next update. A transfer that ends before the controller owns the bus (`CSTAT.BUS_TOUT`, or an abort while waiting for the bus) does not change this value. A soft reset clears it.",
+        "Writes are ignored."
+      ],
+      "fields": [
+        {
+          "name": "BLKLEN",
+          "bits": "[23:16]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Byte count of the last block read."
+        },
+        {
+          "name": "BYTES",
+          "bits": "[15:0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Number of data bytes ACKed (write) or received (read) since the last address byte. Includes the block count byte; excludes the address and the PEC. Saturates at `0xFFFF`."
+        }
+      ]
+    },
+    {
+      "name": "UDID0",
+      "long_name": "ARP UDID Register 0",
+      "offset": "0x0B0",
+      "reset": "`UDID_RST[31:0]`",
+      "purpose": "Holds bits [31:0] of the 128-bit UDID returned in ARP.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0."
+      ],
+      "configurations": "Present when parameter `ARP_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`. The reset value comes from parameter `UDID_RST`.",
+      "fields": [
+        {
+          "name": "UDID",
+          "bits": "[31:0]",
+          "access": "RW",
+          "reset": "`UDID_RST[31:0]`",
+          "description": "`UDID[31:0]`."
+        }
+      ]
+    },
+    {
+      "name": "UDID1",
+      "long_name": "ARP UDID Register 1",
+      "offset": "0x0B4",
+      "reset": "`UDID_RST[63:32]`",
+      "purpose": "Holds bits [63:32] of the 128-bit UDID returned in ARP.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0."
+      ],
+      "configurations": "Present when parameter `ARP_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`. The reset value comes from parameter `UDID_RST`.",
+      "fields": [
+        {
+          "name": "UDID",
+          "bits": "[31:0]",
+          "access": "RW",
+          "reset": "`UDID_RST[63:32]`",
+          "description": "`UDID[63:32]`."
+        }
+      ]
+    },
+    {
+      "name": "UDID2",
+      "long_name": "ARP UDID Register 2",
+      "offset": "0x0B8",
+      "reset": "`UDID_RST[95:64]`",
+      "purpose": "Holds bits [95:64] of the 128-bit UDID returned in ARP.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0."
+      ],
+      "configurations": "Present when parameter `ARP_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`. The reset value comes from parameter `UDID_RST`.",
+      "fields": [
+        {
+          "name": "UDID",
+          "bits": "[31:0]",
+          "access": "RW",
+          "reset": "`UDID_RST[95:64]`",
+          "description": "`UDID[95:64]`."
+        }
+      ]
+    },
+    {
+      "name": "UDID3",
+      "long_name": "ARP UDID Register 3",
+      "offset": "0x0BC",
+      "reset": "`UDID_RST[127:96]`",
+      "purpose": "Holds bits [127:96] of the 128-bit UDID returned in ARP. The first byte sent is `UDID[127:120]`.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0."
+      ],
+      "configurations": "Present when parameter `ARP_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`. The reset value comes from parameter `UDID_RST`.",
+      "fields": [
+        {
+          "name": "UDID",
+          "bits": "[31:0]",
+          "access": "RW",
+          "reset": "`UDID_RST[127:96]`",
+          "description": "`UDID[127:96]`."
+        }
+      ]
+    },
+    {
+      "name": "DMA1_CTRL",
+      "long_name": "DMA Channel 1 Control Register",
+      "offset": "0x0C0",
+      "purpose": "Controls the second DMA channel. Same layout and meaning as `DMA_CTRL`.",
+      "usage_constraints": [
+        "Same lock rules as `DMA_CTRL`, applied to channel 1.",
+        "Writing `EN` = 1 is ignored when `SEL` after this write equals `DMA_CTRL.SEL`, and channel 0 is enabled or still busy (`DMA_CTRL.EN` = 1 or `DMA_STAT.BUSY` = 1). When the `SEL` values differ, the state of channel 0 has no influence."
+      ],
+      "configurations": "Present when parameter `DMA_CH` = 2. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "SEL",
+          "bits": "[5:4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "FIFO served by channel 1. Encoded as `DMA_CTRL.SEL`. Clear `DMA1_STAT.DONE` before changing this field."
+        },
+        {
+          "name": "CLR",
+          "bits": "[3]",
+          "access": "WO",
+          "reset": 0,
+          "description": "Withdraws the pending request of channel 1."
+        },
+        {
+          "name": "END_EN",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "As `DMA_CTRL.END_EN`."
+        },
+        {
+          "name": "PFC",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "As `DMA_CTRL.PFC`."
+        },
+        {
+          "name": "EN",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables channel 1. Cleared by hardware as for `DMA_CTRL.EN`."
+        }
+      ]
+    },
+    {
+      "name": "DMA1_BLK",
+      "long_name": "DMA Channel 1 Block Size Register",
+      "offset": "0x0C4",
+      "purpose": "Sets the number of elements of a `BLOCK` request on channel 1.",
+      "usage_constraints": [
+        "Same lock condition as `DMA1_CTRL.SEL`.",
+        "Same limit as `DMA_BLK` when `DMA1_CTRL.SEL` = TRX."
+      ],
+      "configurations": "Present when parameter `DMA_CH` = 2. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "BLK",
+          "bits": "[5:0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Block size, as `DMA_BLK.BLK`."
+        }
+      ]
+    },
+    {
+      "name": "DMA1_STAT",
+      "long_name": "DMA Channel 1 Status Register",
+      "offset": "0x0C8",
+      "purpose": "Reports the state of the second DMA channel. Same meaning as `DMA_STAT`.",
+      "usage_constraints": [
+        "Clear bits by writing 1. A hardware set wins over a software clear in the same cycle."
+      ],
+      "configurations": "Present when parameter `DMA_CH` = 2. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "END",
+          "bits": "[24]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "End event `dma1_end_req_i` received."
+        },
+        {
+          "name": "DENY",
+          "bits": "[16]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "`DENY` received."
+        },
+        {
+          "name": "DONE",
+          "bits": "[8]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Channel 1 done; `INTR_STAT.DMA_DONE` is also set. `SEL` of the channel decides whether `DMA_DONE` drives `irq_ctrl_o` or `irq_tgt_o`, so clear this bit before changing `SEL`."
+        },
+        {
+          "name": "BUSY",
+          "bits": "[1]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Handshake in progress."
+        },
+        {
+          "name": "REQ",
+          "bits": "[0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Current value of `dma1_req_o`."
+        }
+      ]
+    },
+    {
+      "name": "WAKE_CTRL",
+      "long_name": "Wake-up Control Register",
+      "offset": "0x0CC",
+      "purpose": "Selects the events that raise `wakeup_o`.",
+      "usage_constraints": [
+        "Writable at any time, also while the configuration lock is closed. Select the wake-up sources before the SoC stops the clocks."
+      ],
+      "fields": [
+        {
+          "name": "ALERT",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Wake up when: SMBALERT# goes low because another device pulls it."
+        },
+        {
+          "name": "SMB",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Wake up when: the target ACKed a shared SMBus address: the Alert Response Address `0x0C` or the ARP address `0x61`."
+        },
+        {
+          "name": "START",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Wake up when: a START was seen on a free bus. A Repeated START does not count."
+        },
+        {
+          "name": "GC",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Wake up when: The target ACKed the general call address."
+        },
+        {
+          "name": "ADDR",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Wake up when: the target ACKed one of its own addresses: 7-bit or 10-bit."
+        }
+      ],
+      "configurations": "When `SMBUS_EN` = 0, bits `SMB` and `ALERT` have no effect."
+    },
+    {
+      "name": "WAKE_STAT",
+      "long_name": "Wake-up Status Register",
+      "offset": "0x0D0",
+      "purpose": "Reports which event woke the system. `wakeup_o` is 1 while at least one bit is 1.",
+      "usage_constraints": [
+        "Clear bits by writing 1. A hardware set wins over a software clear in the same cycle.",
+        "A bit is set only when the `WAKE_CTRL` bit of the same name is 1."
+      ],
+      "fields": [
+        {
+          "name": "ALERT",
+          "bits": "[4]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "SMBALERT# went low because another device pulled it."
+        },
+        {
+          "name": "SMB",
+          "bits": "[3]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The target ACKed a shared SMBus address: the Alert Response Address `0x0C` or the ARP address `0x61`."
+        },
+        {
+          "name": "START",
+          "bits": "[2]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "A START was seen on a free bus. A Repeated START does not count."
+        },
+        {
+          "name": "GC",
+          "bits": "[1]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The target ACKed the general call address."
+        },
+        {
+          "name": "ADDR",
+          "bits": "[0]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The target ACKed one of its own addresses: 7-bit or 10-bit."
+        }
+      ],
+      "configurations": "When `SMBUS_EN` = 0, bits `SMB` and `ALERT` always read as 0."
+    },
+    {
+      "name": "CLKGATE",
+      "long_name": "Clock Gating Control Register",
+      "offset": "0x0D4",
+      "purpose": "Disables the internal clock gating for debug.",
+      "usage_constraints": [
+        "Writable at any time. The load enables of the registers are unaffected, so the function does not change, only the power."
+      ],
+      "fields": [
+        {
+          "name": "CG_DIS",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Forces every explicit clock-gating cell open. No effect when `PARAM.CG_MODE` = 0.",
+          "values": {
+            "0": "Clock gating active.",
+            "1": "Every cell stays open."
+          }
+        }
+      ]
+    },
+    {
+      "name": "CLKMON",
+      "long_name": "I2C Clock Monitor Register",
+      "offset": "0x0D8",
+      "purpose": "Limits how long an APB write waits for the `I2C_CLK` domain, and reports that `I2C_CLK` is not running.",
+      "usage_constraints": [
+        "Writable at any time, also while `STATUS.CFG_BUSY` = 1 or while `I2C_CLK` is not running. `CTRL.SWRST` does not affect this register.",
+        "`LIM` × 16 `PCLK` cycles must be longer than (`FIFO_DEPTH` + `TFIFO_DEPTH` + 24) `I2C_CLK` cycles plus 16 `PCLK` cycles. If it is shorter, `CLK_LOST` can be reported while the clock is running. The reset value is sufficient while f_PCLK is at most 72 times f_I2C_CLK with two FIFOs of depth 16, or 46 times with two FIFOs of depth 32.",
+        "Clear bits by writing 1. A hardware set wins over a software clear in the same cycle.",
+        "While the configuration lock is closed (`SF_CTRL.CFG_LOCK` = 1), `LIM` and `BG_EN` cannot be written. `LOST` can still be cleared: write the byte `0x01` to offset `0x0DB`, or write a word with `PSTRB` = `4'b1000`. A write that touches bytes 0–2 is refused as a whole."
+      ],
+      "configurations": "Present when parameter `ASYNC_CLK` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "STALL",
+          "bits": "[25]",
+          "access": "RO",
+          "reset": 0,
+          "description": "`I2C_CLK` is not running: a handshake or a background check with this domain has exceeded the limit. While this bit is 1, every write that needs the `I2C_CLK` domain returns `PSLVERR` at once and has no effect. Clears itself when `I2C_CLK` runs again and answers."
+        },
+        {
+          "name": "LOST",
+          "bits": "[24]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "At least one handshake or background check has exceeded the limit. `INTR_STAT.CLK_LOST` is set at the same time; the two bits are cleared separately."
+        },
+        {
+          "name": "BG_EN",
+          "bits": "[16]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Background check. Does not set `STATUS.CFG_BUSY` and does not delay any write.",
+          "values": {
+            "0": "Only a write that crosses the clock boundary can detect a lost `I2C_CLK`.",
+            "1": "While `CTRL.EN` = 1, the IP checks the `I2C_CLK` domain every 16 × `LIM` `PCLK` cycles; a lost clock is detected within 32 × `LIM` cycles (82 µs with the reset value at 100 MHz)."
+          }
+        },
+        {
+          "name": "LIM",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": "0x0100",
+          "description": "Limit of one handshake, in units of 16 `PCLK` cycles. A value of 0 is used as 1. The reset value is 4096 cycles, which is 41 µs at 100 MHz."
+        }
+      ]
+    },
+    {
+      "name": "TXFER",
+      "long_name": "Target Transmit Byte Count Register",
+      "offset": "0x0DC",
+      "purpose": "Reports the number of bytes the target has sent completely in the last finished read.",
+      "usage_constraints": [
+        "Updated when a transmission ends: together with `TTX_DONE`, or when the transmission is cut by a STOP, Sr, `TARB_LOST`, `TEXT_TOUT` or `SCL_TOUT`. The value is held until the next update. When the transmission is cut by `CTRL.EN` = 0, the value is undefined.",
+        "Software reads this value before it loads data for the next read. Because the target holds SCL at `TX_REQ` until data is available, the value cannot be overwritten before that, except when `TCFG.NOSTRETCH` = 1 or `TCFG.QUICK_RD` = 1: a read can then end without the target holding SCL.",
+        "`CTRL.SWRST` clears the register to 0. Writes are ignored."
+      ],
+      "fields": [
+        {
+          "name": "BYTES",
+          "bits": "[15:0]",
+          "access": "RO",
+          "reset": "0",
+          "description": "Number of bytes taken from the TTX FIFO for which the external controller read all 8 bits and sent the ACK or NACK bit. Includes the last, NACKed byte; excludes the PEC and the `0xFF` bytes inserted by the hardware. Saturates at `0xFFFF`."
+        }
+      ]
+    },
+    {
+      "name": "UFMCFG",
+      "long_name": "Ultra Fast-mode Configuration Register",
+      "offset": "0x0E0",
+      "purpose": "Selects Ultra Fast-mode for the bus.",
+      "usage_constraints": [
+        "Writable only while `CTRL.EN` = 0.",
+        "When `UFM_EN` = 1, a `CMD` entry with `START` = 1 and `DATA[0]` = 1 causes `CMD_ERR`; `CTRL.HS_EN`, `BUSCLR` and `SMBRST` have no effect."
+      ],
+      "fields": [
+        {
+          "name": "UFM_EN",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Selects the mode of the bus.",
+          "values": {
+            "0": "Bidirectional I2C bus (Sm, Fm, Fm+, Hs-mode).",
+            "1": "Ultra Fast-mode. When `CTRL.CTRL_EN` = 1, the IP is the controller and drives SCL and SDA push-pull (`ufm_pp_en_o` = 1). When only `CTRL.TGT_EN` = 1, the IP only receives and never drives a line."
+          }
+        }
+      ]
+    },
+    {
+      "name": "SMB_APIN",
+      "long_name": "SMBus Alert Pin Register",
+      "offset": "0x0E4",
+      "purpose": "Shows whether another device pulls the SMBALERT# pin low, and enables its interrupt.",
+      "usage_constraints": [
+        "Writable at any time. To clear the flag and keep the interrupt enabled, write `0x0000_0101`.",
+        "Clear `ALERT` before reading the ARA, then repeat the ARA read until `LINE` = 0.",
+        "If hardware sets `ALERT` in the same cycle in which software clears it, the set wins. `CTRL.SWRST` clears `ALERT` and keeps `IE`."
+      ],
+      "configurations": "Present when parameter `SMBUS_EN` = 1. Otherwise the register reads 0 and ignores writes, without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "IE",
+          "bits": "[8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Interrupt enable.",
+          "values": {
+            "0": "`ALERT` does not act on any interrupt line.",
+            "1": "`irq_o` = `irq_ctrl_o` = 1 while `ALERT` = 1."
+          }
+        },
+        {
+          "name": "LINE",
+          "bits": "[1]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Level of the pin after the filter.",
+          "values": {
+            "0": "The line is high, or the IP itself pulls it, or `CTRL.EN` = 0, or `SMB_CTRL.SMBUS` = 0.",
+            "1": "Another device pulls SMBALERT# low."
+          }
+        },
+        {
+          "name": "ALERT",
+          "bits": "[0]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "`LINE` has changed from 0 to 1 since the last clear."
+        }
+      ]
+    },
+    {
+      "name": "PARAM",
+      "long_name": "Parameter Register",
+      "offset": "0x0F8",
+      "reset": "`0x0011FF00` + `FIFO_DEPTH` + (`TFIFO_DEPTH` << 24) + (`SAFETY_LVL` << 17)",
+      "purpose": "Tells software the hardware configuration of the IP: FIFO depth and the feature blocks present.",
+      "usage_constraints": "Fixed after synthesis. Drivers use `FIFO_DEPTH` (CMD, CRX) and `TFIFO_DEPTH` (TTX, TRX) to compute free space and choose FIFO thresholds.",
+      "configurations": "The value depends on the integration parameters. With the default parameters the register reads `0x1011_FF10`.",
+      "fields": [
+        {
+          "name": "TFIFO_DEPTH",
+          "bits": "[31:24]",
+          "access": "RO",
+          "reset": "`TFIFO_DEPTH`",
+          "description": "Entries of the TTX FIFO and of the TRX FIFO: 4, 8, 16 or 32."
+        },
+        {
+          "name": "CG_MODE",
+          "bits": "[21:20]",
+          "access": "RO",
+          "reset": 1,
+          "description": "Value of parameter `CG_MODE`: level of explicit clock-gating cells in the IP.",
+          "values": {
+            "0": "No explicit cell; the synthesis tool infers both levels (L1 + L2).",
+            "1": "Block-level (L1) cells.",
+            "2": "Block-level and register-group cells (L1 + L2)."
+          }
+        },
+        {
+          "name": "SYNC3",
+          "bits": "[19]",
+          "access": "RO",
+          "reset": "0",
+          "description": "Number of synchronizer stages (parameter `SYNC_STAGES`). Needed to compute LAT.",
+          "values": {
+            "0": "2 stages.",
+            "1": "3 stages."
+          }
+        },
+        {
+          "name": "SAFETY_LVL",
+          "bits": "[18:17]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Value of the parameter `SAFETY_LVL`: the level of functional safety mechanisms in the IP.",
+          "values": {
+            "0": "None. The `SF_*` registers read 0.",
+            "1": "Detection mechanisms, for targets up to ASIL B.",
+            "2": "As level 1, plus lockstep, for targets up to ASIL D."
+          }
+        },
+        {
+          "name": "DMA2_SUP",
+          "bits": "[16]",
+          "access": "RO",
+          "reset": 1,
+          "description": "Second DMA channel present (parameter `DMA_CH` = 2)."
+        },
+        {
+          "name": "ASYNC_SUP",
+          "bits": "[15]",
+          "access": "RO",
+          "reset": 1,
+          "description": "I2C clock independent of `PCLK` (parameter `ASYNC_CLK` = 1)."
+        },
+        {
+          "name": "ARP_SUP",
+          "bits": "[14]",
+          "access": "RO",
+          "reset": 1,
+          "description": "ARP block present (parameter `ARP_EN` = 1)."
+        },
+        {
+          "name": "SMBUS_SUP",
+          "bits": "[13]",
+          "access": "RO",
+          "reset": 1,
+          "description": "SMBus functions present (parameter `SMBUS_EN` = 1). When 0, the SMBus registers read as 0 and ignore writes."
+        },
+        {
+          "name": "UFM_SUP",
+          "bits": "[12]",
+          "access": "RO",
+          "reset": 1,
+          "description": "Ultra Fast-mode present (`UFMCFG`, `ufm_pp_en_o`). Always 1."
+        },
+        {
+          "name": "DMA_END_SUP",
+          "bits": "[11]",
+          "access": "RO",
+          "reset": 1,
+          "description": "DMA end handshake present (`dma_end_req_i`, `dma_end_ack_o`), with `DMA_CTRL.END_EN`, `DMA_CTRL.CLR`, `DMA_STAT.BUSY` and `DMA_STAT.END`. Equals `DMA_SUP`."
+        },
+        {
+          "name": "DMA_SUP",
+          "bits": "[10]",
+          "access": "RO",
+          "reset": 1,
+          "description": "DMA channel present (parameter `DMA_CH` ≥ 1)."
+        },
+        {
+          "name": "DEVID_SUP",
+          "bits": "[9]",
+          "access": "RO",
+          "reset": 1,
+          "description": "Device ID present. Always 1."
+        },
+        {
+          "name": "HS_SUP",
+          "bits": "[8]",
+          "access": "RO",
+          "reset": 1,
+          "description": "Hs-mode present. Always 1."
+        },
+        {
+          "name": "FIFO_DEPTH",
+          "bits": "[7:0]",
+          "access": "RO",
+          "reset": "`FIFO_DEPTH`",
+          "description": "Entries of the CMD FIFO and of the CRX FIFO: 4, 8, 16 or 32."
+        }
+      ]
+    },
+    {
+      "name": "VERSION",
+      "long_name": "Version Register",
+      "offset": "0x0FC",
+      "purpose": "Reports the IP version.",
+      "usage_constraints": "Drivers should check `MAJOR` before using the other registers. A driver that uses `STATUS.CTRL_WAIT`, or uses `CTRL.CMD_FLUSH` to drop a START command that waits for the bus, needs `MINOR` ≥ 2.",
+      "configurations": "Taken from parameter `VERSION`, which must not be changed at integration.",
+      "fields": [
+        {
+          "name": "MAJOR",
+          "bits": "[31:16]",
+          "access": "RO",
+          "reset": "0x0003",
+          "description": "Major version. Changes when the register layout is no longer compatible."
+        },
+        {
+          "name": "MINOR",
+          "bits": "[15:8]",
+          "access": "RO",
+          "reset": "0x05",
+          "description": "Minor version. Incremented at every update of the specification. Older drivers keep working as long as `MAJOR` does not change."
+        },
+        {
+          "name": "PATCH",
+          "bits": "[7:0]",
+          "access": "RO",
+          "reset": "0x00",
+          "description": "Patch level. Reserved for a correction between two updates of the specification."
+        }
+      ]
+    },
+    {
+      "name": "SF_CAP",
+      "long_name": "Safety Capability Register",
+      "offset": "0x100",
+      "reset": "`0x0000_0001` / `0x0000_0212`",
+      "purpose": "Tells software the safety level the IP was synthesized with.",
+      "usage_constraints": [
+        "The value is fixed after synthesis. The reset value is `0x0000_0001` with `SAFETY_LVL` = 1 and `0x0000_0212` with `SAFETY_LVL` = 2."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "LS_DLY",
+          "bits": "[11:8]",
+          "access": "RO",
+          "reset": "2",
+          "description": "Number of clock cycles by which the shadow copy runs behind the main copy. 0 without lockstep."
+        },
+        {
+          "name": "LS",
+          "bits": "[4]",
+          "access": "RO",
+          "reset": "`SAFETY_LVL` = 2",
+          "description": "Lockstep is present."
+        },
+        {
+          "name": "LVL",
+          "bits": "[1:0]",
+          "access": "RO",
+          "reset": "`SAFETY_LVL`",
+          "description": "Safety level: 1 or 2. Same value as `PARAM.SAFETY_LVL`."
+        }
+      ]
+    },
+    {
+      "name": "SF_KEY",
+      "long_name": "Safety Lock Register",
+      "offset": "0x104",
+      "access": "WO/RO",
+      "reset": "0x00000000",
+      "purpose": "Opens and closes the lock of the safety registers, and of the configuration registers when `SF_CTRL.CFG_LOCK` = 1.",
+      "usage_constraints": [
+        "Writing exactly `0x5AFE_12C0` opens the lock. Writing any other value closes it. All 32 bits must be written (`PSTRB` = `4'b1111`); a write with missing bytes also closes the lock.",
+        "The lock is closed after reset. `CTRL.SWRST` does not affect this register."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "KEY",
+          "bits": "[31:1]",
+          "access": "WO",
+          "reset": 0,
+          "description": "Write: bits 31 to 1 of the key value. Reads as 0."
+        },
+        {
+          "name": "OPEN",
+          "bits": "[0]",
+          "access": "WO/RO",
+          "reset": 0,
+          "description": "Read: 1 while the lock is open. Write: bit 0 of the key value; the key value `0x5AFE_12C0` has this bit 0."
+        }
+      ]
+    },
+    {
+      "name": "SF_CTRL",
+      "long_name": "Safety Control Register",
+      "offset": "0x108",
+      "purpose": "Enables the safety mechanisms that must be configured first, or that need the cooperation of an external device. Mechanisms without a bit here are always active.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`.",
+        "Can be written while `CTRL.EN` = 1. The write crosses the clock boundary like `CTRL` (`STATUS.CFG_BUSY`).",
+        "`CTRL.SWRST` does not affect this register."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "CFG_LOCK",
+          "bits": "[8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Locks the configuration with `SF_KEY`.",
+          "values": {
+            "0": "`SF_KEY` protects only the `SF_*` registers.",
+            "1": "`SF_KEY` also protects every register locked by `CTRL.EN`, and `TADDR`, `TCFG`, `HSCFG`, `TIMEOUT`, `DEVID`, `BUSMON`, `CLKGATE`, `CLKMON.LIM` and `CLKMON.BG_EN`. `CTRL`, `WAKE_CTRL` and the W1C bits are never locked."
+          }
+        },
+        {
+          "name": "CLK_EN",
+          "bits": "[5]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables the frequency ratio check with `SF_CLK` and `SF_CLKLIM`. While the bit is 1, `PCLK` must have a constant frequency and must not stop: clear the bit before the SoC stops `PCLK` on purpose or changes its frequency. No effect when `ASYNC_CLK` = 0."
+        },
+        {
+          "name": "WDG_EN",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables the progress watchdog with the `SF_WDG` limit."
+        },
+        {
+          "name": "PAD_EN",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables the SCL and SDA pad monitor with the `SF_PAD` limits."
+        },
+        {
+          "name": "BUS_EN",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Enables the bus checker: transmitted byte, received byte, pulse count and drive permission; second PEC calculation; second measurement of the SCL phases."
+        },
+        {
+          "name": "DMACHK_EN",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Checks the parity of the DMA handshake inputs. Enable only if the DMAC or glue logic drives `dma_chk_i`."
+        },
+        {
+          "name": "APBCHK_EN",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Checks the parity of the APB request signals. Enable only if the APB of the SoC drives the `*CHK` signals."
+        }
+      ]
+    },
+    {
+      "name": "SF_FSTAT",
+      "long_name": "Safety Fault Status Register",
+      "offset": "0x10C",
+      "purpose": "Shows which faults have been detected. Each bit stays 1 until software clears it.",
+      "usage_constraints": [
+        "Write 1 to clear a bit. A hardware set wins over a software clear in the same cycle.",
+        "A bit is set regardless of `SF_FEN`, `SF_SEN` and `SF_IEN`.",
+        "`CTRL.SWRST` does not affect this register. The cause of a fault can therefore still be read after a soft reset."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "CE_THR",
+          "bits": "[25]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The number of corrected errors has reached `SF_CECNT.THR`."
+        },
+        {
+          "name": "FIFO_CE",
+          "bits": "[24]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "At least one single-bit error was corrected when a FIFO was read. The returned data are correct."
+        },
+        {
+          "name": "LOCK_ERR",
+          "bits": "[18]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "A register locked by `SF_KEY` was written."
+        },
+        {
+          "name": "RST_ERR",
+          "bits": "[17]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "One clock domain has been reset while the other has not."
+        },
+        {
+          "name": "LS_CMP",
+          "bits": "[16]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The two rails of the lockstep comparator contradict each other, or the comparator self-test failed (`SAFETY_LVL` = 2)."
+        },
+        {
+          "name": "LS_I",
+          "bits": "[15]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The main and shadow copies of the `I2C_CLK` part differ (`SAFETY_LVL` = 2)."
+        },
+        {
+          "name": "LS_P",
+          "bits": "[14]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The main and shadow copies of the `PCLK` part differ (`SAFETY_LVL` = 2)."
+        },
+        {
+          "name": "DMA_PE",
+          "bits": "[13]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Parity error on the DMA handshake inputs."
+        },
+        {
+          "name": "CLK_RATIO",
+          "bits": "[12]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The `I2C_CLK` / `PCLK` frequency ratio is outside the `SF_CLKLIM` range, or `PCLK` has stopped."
+        },
+        {
+          "name": "CLK_LOST",
+          "bits": "[11]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "`I2C_CLK` does not answer. Set together with `INTR_STAT.CLK_LOST`."
+        },
+        {
+          "name": "WDG_TO",
+          "bits": "[10]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The IP takes part in a transfer, but nothing happens on the bus for `SF_WDG`."
+        },
+        {
+          "name": "PAD_SDA",
+          "bits": "[9]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The IP pulls SDA low, but SDA does not reach 0 within the `SF_PAD` limit."
+        },
+        {
+          "name": "PAD_SCL",
+          "bits": "[8]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The IP pulls SCL low, but SCL does not reach 0 within the `SF_PAD` limit."
+        },
+        {
+          "name": "BUS_DRV",
+          "bits": "[7]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The IP pulls SCL or SDA low at a time when it has no right to, or the controller creates an SCL phase that is shorter than configured."
+        },
+        {
+          "name": "BUS_DAT",
+          "bits": "[6]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The byte on the bus differs from the byte the IP intended to send, or the byte written to a FIFO differs from the byte on the bus, or the number of SCL pulses in the byte is wrong, or the two PEC calculations give different results."
+        },
+        {
+          "name": "FSM_PE",
+          "bits": "[5]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Parity error in one group of control-state flops. `SF_FFI.INFO` gives the group."
+        },
+        {
+          "name": "CDC_ERR",
+          "bits": "[4]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Payload parity error, or a mismatched handshake pair, at the clock boundary."
+        },
+        {
+          "name": "FIFO_UE",
+          "bits": "[3]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Uncorrectable error when a FIFO entry is read, or a FIFO pointer parity error."
+        },
+        {
+          "name": "CFGI_PE",
+          "bits": "[2]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Parity error in the effective configuration copy in the `I2C_CLK` domain."
+        },
+        {
+          "name": "CFG_PE",
+          "bits": "[1]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Parity error in a configuration register or a status register in the `PCLK` domain."
+        },
+        {
+          "name": "APB_PE",
+          "bits": "[0]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "Parity error on an APB request signal."
+        }
+      ]
+    },
+    {
+      "name": "SF_FFI",
+      "long_name": "Safety First Fault Information Register",
+      "offset": "0x110",
+      "purpose": "Records the first fault since the last clear, so that the cause can be told apart from consequential faults.",
+      "usage_constraints": [
+        "Loaded when `SF_FSTAT` changes from 0 to non-zero. Cleared when `SF_FSTAT` returns to 0. If several bits are set in the same cycle, `ID` is the lowest one."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "INFO",
+          "bits": "[15:8]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Location of the fault, depending on `ID`."
+        },
+        {
+          "name": "VALID",
+          "bits": "[7]",
+          "access": "RO",
+          "reset": 0,
+          "description": "`ID` and `INFO` are valid."
+        },
+        {
+          "name": "ID",
+          "bits": "[4:0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Bit number of the fault in `SF_FSTAT`."
+        }
+      ]
+    },
+    {
+      "name": "SF_FEN",
+      "long_name": "Safety Fault Output Enable Register",
+      "offset": "0x114",
+      "purpose": "Selects which faults are reported on the two ports `sf_fault_p_o` and `sf_fault_i_o`.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`.",
+        "Writable only when `CTRL.EN` = 0. A write while `EN` = 1 is ignored.",
+        "`CTRL.SWRST` does not affect this register."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "RST_ERR",
+          "bits": "[17]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `RST_ERR` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "LS_CMP",
+          "bits": "[16]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `LS_CMP` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "LS_I",
+          "bits": "[15]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `LS_I` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "LS_P",
+          "bits": "[14]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `LS_P` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "DMA_PE",
+          "bits": "[13]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `DMA_PE` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "CLK_RATIO",
+          "bits": "[12]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `CLK_RATIO` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "CLK_LOST",
+          "bits": "[11]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `CLK_LOST` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "WDG_TO",
+          "bits": "[10]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `WDG_TO` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "PAD_SDA",
+          "bits": "[9]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `PAD_SDA` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "PAD_SCL",
+          "bits": "[8]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `PAD_SCL` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "BUS_DRV",
+          "bits": "[7]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `BUS_DRV` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "BUS_DAT",
+          "bits": "[6]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `BUS_DAT` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "FSM_PE",
+          "bits": "[5]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `FSM_PE` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "CDC_ERR",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `CDC_ERR` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "FIFO_UE",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `FIFO_UE` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "CFGI_PE",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `CFGI_PE` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "CFG_PE",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `CFG_PE` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        },
+        {
+          "name": "APB_PE",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `APB_PE` drive `sf_fault_p_o` and `sf_fault_i_o`."
+        }
+      ]
+    },
+    {
+      "name": "SF_SEN",
+      "long_name": "Safety Safe State Enable Register",
+      "offset": "0x118",
+      "purpose": "Selects which faults put the IP into the safe state: SCL and SDA are released and both engines stop.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`.",
+        "Writable only when `CTRL.EN` = 0. A write while `EN` = 1 is ignored.",
+        "`CTRL.SWRST` does not affect this register.",
+        "The reset value selects the faults located inside the IP. Bus data errors, pad errors and time-outs can be caused by another device, so by default they are only reported."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "RST_ERR",
+          "bits": "[17]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `RST_ERR` put the IP into the safe state."
+        },
+        {
+          "name": "LS_CMP",
+          "bits": "[16]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `LS_CMP` put the IP into the safe state."
+        },
+        {
+          "name": "LS_I",
+          "bits": "[15]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `LS_I` put the IP into the safe state."
+        },
+        {
+          "name": "LS_P",
+          "bits": "[14]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `LS_P` put the IP into the safe state."
+        },
+        {
+          "name": "DMA_PE",
+          "bits": "[13]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `DMA_PE` put the IP into the safe state."
+        },
+        {
+          "name": "CLK_RATIO",
+          "bits": "[12]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `CLK_RATIO` put the IP into the safe state."
+        },
+        {
+          "name": "CLK_LOST",
+          "bits": "[11]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `CLK_LOST` put the IP into the safe state."
+        },
+        {
+          "name": "WDG_TO",
+          "bits": "[10]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `WDG_TO` put the IP into the safe state."
+        },
+        {
+          "name": "PAD_SDA",
+          "bits": "[9]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `PAD_SDA` put the IP into the safe state."
+        },
+        {
+          "name": "PAD_SCL",
+          "bits": "[8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `PAD_SCL` put the IP into the safe state."
+        },
+        {
+          "name": "BUS_DRV",
+          "bits": "[7]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `BUS_DRV` put the IP into the safe state."
+        },
+        {
+          "name": "BUS_DAT",
+          "bits": "[6]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `BUS_DAT` put the IP into the safe state."
+        },
+        {
+          "name": "FSM_PE",
+          "bits": "[5]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `FSM_PE` put the IP into the safe state."
+        },
+        {
+          "name": "CDC_ERR",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `CDC_ERR` put the IP into the safe state."
+        },
+        {
+          "name": "FIFO_UE",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `FIFO_UE` put the IP into the safe state."
+        },
+        {
+          "name": "CFGI_PE",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `CFGI_PE` put the IP into the safe state."
+        },
+        {
+          "name": "CFG_PE",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 1,
+          "description": "Lets `CFG_PE` put the IP into the safe state."
+        },
+        {
+          "name": "APB_PE",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `APB_PE` put the IP into the safe state."
+        }
+      ]
+    },
+    {
+      "name": "SF_IEN",
+      "long_name": "Safety Interrupt Enable Register",
+      "offset": "0x11C",
+      "purpose": "Selects which faults drive the interrupt line `sf_irq_o`.",
+      "usage_constraints": [
+        "Can be written at any time; no key is needed. `CTRL.SWRST` does not affect this register."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "CE_THR",
+          "bits": "[25]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `CE_THR` drive `sf_irq_o`."
+        },
+        {
+          "name": "FIFO_CE",
+          "bits": "[24]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `FIFO_CE` drive `sf_irq_o`."
+        },
+        {
+          "name": "LOCK_ERR",
+          "bits": "[18]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `LOCK_ERR` drive `sf_irq_o`."
+        },
+        {
+          "name": "RST_ERR",
+          "bits": "[17]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `RST_ERR` drive `sf_irq_o`."
+        },
+        {
+          "name": "LS_CMP",
+          "bits": "[16]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `LS_CMP` drive `sf_irq_o`."
+        },
+        {
+          "name": "LS_I",
+          "bits": "[15]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `LS_I` drive `sf_irq_o`."
+        },
+        {
+          "name": "LS_P",
+          "bits": "[14]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `LS_P` drive `sf_irq_o`."
+        },
+        {
+          "name": "DMA_PE",
+          "bits": "[13]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `DMA_PE` drive `sf_irq_o`."
+        },
+        {
+          "name": "CLK_RATIO",
+          "bits": "[12]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `CLK_RATIO` drive `sf_irq_o`."
+        },
+        {
+          "name": "CLK_LOST",
+          "bits": "[11]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `CLK_LOST` drive `sf_irq_o`."
+        },
+        {
+          "name": "WDG_TO",
+          "bits": "[10]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `WDG_TO` drive `sf_irq_o`."
+        },
+        {
+          "name": "PAD_SDA",
+          "bits": "[9]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `PAD_SDA` drive `sf_irq_o`."
+        },
+        {
+          "name": "PAD_SCL",
+          "bits": "[8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `PAD_SCL` drive `sf_irq_o`."
+        },
+        {
+          "name": "BUS_DRV",
+          "bits": "[7]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `BUS_DRV` drive `sf_irq_o`."
+        },
+        {
+          "name": "BUS_DAT",
+          "bits": "[6]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `BUS_DAT` drive `sf_irq_o`."
+        },
+        {
+          "name": "FSM_PE",
+          "bits": "[5]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `FSM_PE` drive `sf_irq_o`."
+        },
+        {
+          "name": "CDC_ERR",
+          "bits": "[4]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `CDC_ERR` drive `sf_irq_o`."
+        },
+        {
+          "name": "FIFO_UE",
+          "bits": "[3]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `FIFO_UE` drive `sf_irq_o`."
+        },
+        {
+          "name": "CFGI_PE",
+          "bits": "[2]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `CFGI_PE` drive `sf_irq_o`."
+        },
+        {
+          "name": "CFG_PE",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `CFG_PE` drive `sf_irq_o`."
+        },
+        {
+          "name": "APB_PE",
+          "bits": "[0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Lets `APB_PE` drive `sf_irq_o`."
+        }
+      ]
+    },
+    {
+      "name": "SF_CECNT",
+      "long_name": "Safety Corrected Error Counter Register",
+      "offset": "0x120",
+      "reset": "0x00000800",
+      "purpose": "Counts the single-bit errors corrected when a FIFO is read, and sets the reporting threshold. A growing count at the same location indicates a permanent fault.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "CLR",
+          "bits": "[16]",
+          "access": "WO",
+          "reset": "—",
+          "description": "Writing 1 clears `CNT`."
+        },
+        {
+          "name": "THR",
+          "bits": "[15:8]",
+          "access": "RW",
+          "reset": 8,
+          "description": "Threshold. `SF_FSTAT.CE_THR` is set when `CNT` reaches this value. 0: never."
+        },
+        {
+          "name": "CNT",
+          "bits": "[7:0]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Number of corrected errors. Stops at 255."
+        }
+      ]
+    },
+    {
+      "name": "SF_WDG",
+      "long_name": "Safety Progress Watchdog Register",
+      "offset": "0x124",
+      "purpose": "Sets the longest time without bus activity while the IP takes part in a transfer.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`.",
+        "Writable only when `CTRL.EN` = 0. A write while `EN` = 1 is ignored."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "VAL",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": "0x3568",
+          "description": "Limit in units of 256 `I2C_CLK` cycles. 0 is used as 1. The reset value is 35 ms at 100 MHz."
+        }
+      ]
+    },
+    {
+      "name": "SF_PAD",
+      "long_name": "Safety Pad Monitor Register",
+      "offset": "0x128",
+      "purpose": "Sets the maximum time from the IP pulling a line low until the low level is seen again through the input filter.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`.",
+        "Writable only when `CTRL.EN` = 0. A write while `EN` = 1 is ignored.",
+        "Each limit must be longer than LAT + 2 cycles plus the fall time of the line and the pad delays, and shorter than the shortest SCL low period.",
+        "The reset value 64 of `LIM_FS` suits Standard-mode and Fast-mode at `I2C_CLK` = 100 MHz. In Fast-mode Plus the SCL low period can be as short as 50 cycles, so a limit of 64 is never reached and the monitor detects nothing: software must write a smaller value, for example 24 to 49 with `LAT` = 8, t_f = 120 ns and a pad delay of 10 ns."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "LIM_HS",
+          "bits": "[15:8]",
+          "access": "RW",
+          "reset": "0x0C",
+          "description": "Limit in Hs-mode, `I2C_CLK` cycles. 0 is used as 1."
+        },
+        {
+          "name": "LIM_FS",
+          "bits": "[7:0]",
+          "access": "RW",
+          "reset": "0x40",
+          "description": "Limit in F/S-mode, `I2C_CLK` cycles. 0 is used as 1."
+        }
+      ]
+    },
+    {
+      "name": "SF_CLK",
+      "long_name": "Safety Clock Window Register",
+      "offset": "0x12C",
+      "purpose": "Sets the length of the window that measures the frequency ratio of `I2C_CLK` and `PCLK`.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`.",
+        "Writable only when `CTRL.EN` = 0. A write while `EN` = 1 is ignored."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "WIN",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": "0x0400",
+          "description": "Window length in `PCLK` cycles. Must be longer than 8 `I2C_CLK` cycles. 0 is used as 1."
+        }
+      ]
+    },
+    {
+      "name": "SF_CLKLIM",
+      "long_name": "Safety Clock Limit Register",
+      "offset": "0x130",
+      "purpose": "Sets the minimum and maximum number of `I2C_CLK` cycles in one `SF_CLK.WIN` window.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`.",
+        "Writable only when `CTRL.EN` = 0. A write while `EN` = 1 is ignored.",
+        "The reset value is for two clocks of the same frequency with `WIN` = 1024 (deviation ± 6 %). With N = `WIN` × f_I2C_CLK / f_PCLK and the allowed deviation δ: `MIN` = ⌊N × (1 − δ)⌋ − 3, `MAX` = ⌈N × (1 + δ)⌉ + 3."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "MAX",
+          "bits": "[31:16]",
+          "access": "RW",
+          "reset": "0x0440",
+          "description": "Maximum number of cycles. Must be greater than `MIN`."
+        },
+        {
+          "name": "MIN",
+          "bits": "[15:0]",
+          "access": "RW",
+          "reset": "0x03C0",
+          "description": "Minimum number of cycles."
+        }
+      ]
+    },
+    {
+      "name": "SF_INJ",
+      "long_name": "Safety Fault Injection Register",
+      "offset": "0x134",
+      "purpose": "Creates an artificial fault at the input of a detection mechanism, to check that the mechanism and the reporting path still work.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`.",
+        "One write with `GO` = 1 creates exactly one fault, the next time the selected mechanism is used. The reaction is real: disable the corresponding bit in `SF_SEN` and inform the fault collector of the SoC beforehand.",
+        "Closing the lock cancels a pending injection."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "GO",
+          "bits": "[31]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": "Write 1 to request the injection. Reads 1 while the injection is pending."
+        },
+        {
+          "name": "ARG",
+          "bits": "[15:8]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Parameter: the selected FIFO, bit or group, depending on `ID`."
+        },
+        {
+          "name": "ID",
+          "bits": "[4:0]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Fault to create: bit number in `SF_FSTAT`. For an `ID` or `ARG` that matches no fault, or belongs to a part that is absent from this configuration, `GO` reads 0 at once and no bit is set."
+        }
+      ]
+    },
+    {
+      "name": "SF_TEST",
+      "long_name": "Safety Self-test Register",
+      "offset": "0x138",
+      "purpose": "Starts the self-test of the lockstep comparator and enables internal loopback.",
+      "usage_constraints": [
+        "Writable only while the lock is open (`SF_KEY.OPEN` = 1). A write while the lock is closed is ignored, returns `PSLVERR` and sets `SF_FSTAT.LOCK_ERR`.",
+        "`LPBK` can be changed only when `CTRL.EN` = 0. `CMP_GO` can be written at any time."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. The lockstep comparator exists only when `SAFETY_LVL` = 2; with `SAFETY_LVL` = 1 the `CMP_*` fields read 0 and writes to them have no effect.",
+      "fields": [
+        {
+          "name": "CMP_OK",
+          "bits": "[10]",
+          "access": "RO",
+          "reset": 0,
+          "description": "Result of the last test, valid when `CMP_DONE` = 1. On a failure, `SF_FSTAT.LS_CMP` is set as well."
+        },
+        {
+          "name": "CMP_DONE",
+          "bits": "[9]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The self-test has finished."
+        },
+        {
+          "name": "CMP_BUSY",
+          "bits": "[8]",
+          "access": "RO",
+          "reset": 0,
+          "description": "The self-test is running."
+        },
+        {
+          "name": "LPBK",
+          "bits": "[1]",
+          "access": "RW",
+          "reset": 0,
+          "description": "Internal loopback.",
+          "values": {
+            "0": "Normal operation.",
+            "1": "SCL and SDA of the IP are looped back internally; the pads are released and the pad levels are ignored. The target also answers the controller of the same IP."
+          }
+        },
+        {
+          "name": "CMP_GO",
+          "bits": "[0]",
+          "access": "W1SC",
+          "reset": 0,
+          "description": "Write 1 to run the self-test of both comparators."
+        }
+      ]
+    },
+    {
+      "name": "SF_STAT",
+      "long_name": "Safety Status Register",
+      "offset": "0x13C",
+      "purpose": "Shows the current safety status, and is where software takes the IP out of the safe state.",
+      "usage_constraints": [
+        "No key is needed for writes. `CTRL.SWRST` does not affect this register.",
+        "Writing 1 to `SAFE` takes effect only when `CTRL.EN` = 0 and no fault selected in `SF_SEN` is still set. Read back; if `SAFE` is still 1, clear `SF_FSTAT` and write again."
+      ],
+      "configurations": "Present when the parameter `SAFETY_LVL` ≥ 1. Otherwise the register reads 0 and writes are ignored without `PSLVERR`.",
+      "fields": [
+        {
+          "name": "RSTF",
+          "bits": "[3]",
+          "access": "W1C",
+          "reset": 1,
+          "description": "A hardware reset has occurred since the last clear. Software clears it during initialization; if it later reads 1, the IP was reset unexpectedly."
+        },
+        {
+          "name": "FLT_I",
+          "bits": "[2]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "`sf_fault_i_o` reports a fault. This path is independent of `SF_FSTAT`."
+        },
+        {
+          "name": "FLT_P",
+          "bits": "[1]",
+          "access": "RO",
+          "reset": 0,
+          "description": "`sf_fault_p_o` reports a fault. Returns to 0 when all selected `SF_FSTAT` bits are cleared."
+        },
+        {
+          "name": "SAFE",
+          "bits": "[0]",
+          "access": "W1C",
+          "reset": 0,
+          "description": "The IP is in the safe state: SCL and SDA are released and both engines are stopped. Same level as `sf_safe_o`."
+        }
+      ]
+    }
+  ]
+}

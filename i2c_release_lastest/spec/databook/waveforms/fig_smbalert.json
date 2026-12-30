@@ -1,0 +1,12 @@
+{
+  "signal": [
+    {"node": "..A.........B..................C....."},
+    ["Target", {"name": "SMB_ALERT.REQ", "wave": "0.1............................0....."}, {"name": "smbalert_oe_o", "wave": "0..1............................0...."}, {"name": "INTR_STAT.ARA_DONE", "wave": "0..............................1....."}],
+    {"name": "SMBALERT# (line)", "wave": "1..0............................1...."},
+    ["Controller", {"name": "SMB_APIN.LINE", "wave": "0....1............................0.."}, {"name": "SMB_APIN.ALERT", "wave": "0.....1.....0........................"}, {"name": "irq_ctrl_o", "wave": "0......1.....0......................."}, {"name": "write SMB_APIN", "wave": "0...........10......................."}],
+    {"name": "Bus", "wave": "z.............2.2.......55.......22.z", "data": ["S", "ARA + R = 0x19", "A", "target address, 0", "N", "P"]},
+    {"node": "..D.........E..................F....."}
+  ],
+  "edge": ["A-D", "B-E", "C-F", "A-A A: set REQ", "B-B B: clear flag, then read ARA", "C-C C: NACK"],
+  "config": {"skin": "narrow", "marks": false}
+}
