@@ -202,8 +202,25 @@ task automatic t_tgt_stretch(); /*verilator no_inline_task*/
   trx_drain();
   et_add(TG_START | 32'h74);
   for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'h80 + i);
-  et_add(TG_END);
-  check_trx("NOSTRETCH write");
+  et_add(TG_END | 32'h80);                        // R44; the two frames without space leave no entry
+  check_trx("NOSTRETCH write: end entry with bit 7 = 1");
+  // ---- 4.5.2, R44: only the address after an Sr is lost, NACKed (AACK = 0) or ACKed (AACK = 1) ----
+  for (int k = 0; k < 2; k++) begin
+    wr(A_TCFG, TC_NOSTRETCH | (k != 0 ? TC_AACK : 0)); cfg_sync(); clr_ev();
+    ext.start(); xw(8'h74, 0, "address W");
+    for (int i = 0; i < TFIFO_DEPTH - 2; i++) xw(8'h40 + 8'(i), 0, "data while TRX has space");
+    settle();
+    rd_bits(A_INTR_STAT, I_TRX_OVF, 0, "no TRX_OVF before the Sr");
+    ext.restart(); xw(8'h74, k == 0, "address after the Sr without TRX space"); xw(8'h55, 1, "data after a lost address");
+    ext.stop(); settle();
+    rd_bits(A_INTR_STAT, I_TRX_OVF | I_TSTOP, I_TRX_OVF | I_TSTOP, "events: address lost after an Sr");
+    trx_drain();
+    et_add(TG_START | 32'h74); for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'h40 + i); et_add(TG_END | 32'h80);
+    check_trx($sformatf("address lost after an Sr, AACK = %0d", k));
+    ext.start(); xw(8'h74, 0, "next frame"); xw(8'h66, 0, "data of the next frame"); ext.stop(); settle();
+    trx_drain(); et_add(TG_START | 32'h74); et_add(32'h66); et_add(TG_END);
+    check_trx("frame after a frame that lost a byte: bit 7 = 0");
+  end
   // ---- NOSTRETCH = 1, TTX empty: 0xFF and TTX_UNF ----
   clr_ev();
   ext.start(); xw(8'h75, 0, "address R"); xr(1, 8'hFF, "TTX empty"); ext.stop();
@@ -219,8 +236,19 @@ task automatic t_tgt_stretch(); /*verilator no_inline_task*/
   settle();
   rd_bits(A_INTR_STAT, I_TRX_OVF, 0, "no TRX_OVF with TNACK");
   trx_drain();
-  et_add(TG_START | 32'h74); et_add(TG_END);
+  et_add(TG_START | 32'h74); et_add(TG_END);     // a byte NACKed on purpose is not a lost byte
   check_trx("TNACK");
+  // ---- an ACKed byte waits for space and is dropped by SCL_TOUT: end entry 0x81 (4.5.2) ----
+  tgt_init(0);
+  wr(A_TIMEOUT, 32'h8000_0000 | 32'd200);
+  ip_enable(CTRL_EN | CTRL_TGT_EN);
+  ext.start(); xw(8'h74, 0, "address W");
+  for (int i = 0; i < TFIFO_DEPTH - 1; i++) xw(8'hA0 + 8'(i), 0, "data, the last byte waits for space");
+  xw(8'hEE, 1, "data after SCL_TOUT"); ext.stop(); settle();
+  rd_bits(A_INTR_STAT, I_SCL_TOUT | I_TRX_OVF | I_TSTOP, I_SCL_TOUT | I_TRX_OVF, "events: waiting byte dropped by SCL_TOUT");
+  trx_drain();
+  et_add(TG_START | 32'h74); for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'hA0 + i); et_add(TG_END | 32'h81);
+  check_trx("waiting byte dropped by SCL_TOUT: end entry 0x81");
 endtask
 
 // 4.5.1, 4.5.3, 6.8

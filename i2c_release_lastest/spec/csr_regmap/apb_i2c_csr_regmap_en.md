@@ -78,7 +78,7 @@ Table 1-1 shows the registers in offset order from the base address.
 | 0x0E0 | [UFMCFG](#reg-ufmcfg) | RW | `0x00000000` | 32 | Ultra Fast-mode Configuration Register |
 | 0x0E4 | [SMB_APIN](#reg-smb-apin) | RW | `0x00000000` | 32 | SMBus Alert Pin Register |
 | 0x0F8 | [PARAM](#reg-param) | RO | `0x0011FF00` + `FIFO_DEPTH` + (`TFIFO_DEPTH` << 24) + (`SAFETY_LVL` << 17) | 32 | Parameter Register |
-| 0x0FC | [VERSION](#reg-version) | RO | `0x00030500` | 32 | Version Register |
+| 0x0FC | [VERSION](#reg-version) | RO | `0x00030600` | 32 | Version Register |
 | 0x100 | [SF_CAP](#reg-sf-cap) | RO | `0x0000_0001` / `0x0000_0212` | 32 | Safety Capability Register |
 | 0x104 | [SF_KEY](#reg-sf-key) | WO/RO | `0x00000000` | 32 | Safety Lock Register |
 | 0x108 | [SF_CTRL](#reg-sf-ctrl) | RW | `0x00000000` | 32 | Safety Control Register |
@@ -260,7 +260,7 @@ Table 1-4 shows the INTR_STAT bit assignments.
 | [19] | BUS_ERR | W1C | `0b0` | Bus error. Set when the bus monitor detects a START or STOP at an illegal position within a byte. If the controller owns the bus, the transfer is aborted without a STOP. If it is waiting for the bus, its command is not affected. Group `irq_err_o`. |
 | [18] | SCL_TOUT | W1C | `0b0` | SCL timeout. Set when `TIMEOUT.TOUT_EN` = 1 and SCL stays low for `TIMEOUT.TOUT_VAL` `I2C_CLK` cycles; set once per SCL-low interval. The target releases the bus. With `RECOV.TOUT_STOP` = 0, the controller releases the bus. With `TOUT_STOP` = 1, the controller ends the byte and sends a STOP; if SCL stays low for another `TOUT_VAL` cycles, the bit is set a second time and the controller releases the bus. Group `irq_err_o`. |
 | [17] | TTX_UNF | W1C | `0b0` | Target transmit underflow. The target had to send a byte with an empty TTX FIFO while not allowed to hold SCL, and sent `0xFF` instead. Occurs when `TCFG.NOSTRETCH` = 1, or when `TCFG.QUICK_RD` = 1 and the controller reads the whole first byte. Group `irq_err_o`. |
-| [16] | TRX_OVF | W1C | `0b0` | Target receive overflow. Set when `TCFG.NOSTRETCH` = 1 and the TRX FIFO lacks space; the target NACKs and discards the byte. Also set when an ACKed byte that waits for space in the TRX FIFO is dropped because of `SCL_TOUT` or `TEXT_TOUT`. Group `irq_err_o`. |
+| [16] | TRX_OVF | W1C | `0b0` | Target receive overflow. Set when `TCFG.NOSTRETCH` = 1 and the TRX FIFO lacks space; the target NACKs and discards the byte. Also set when an ACKed byte that waits for space in the TRX FIFO is dropped because of `SCL_TOUT` or `TEXT_TOUT`. This flag does not tell which frame lost a byte: see bit 7 of `TRXDATA.DATA` in the end entry. Group `irq_err_o`. |
 | [15] | HS_DET | W1C | `0b0` | Hs-mode detected. Set when the bus monitor receives an Hs controller code (`0000_1xxx`) followed by a NACK, whether sent by the IP or by another controller. For a code sent by the IP itself, the bit is set regardless of the ACK bit level. Group `irq_tgt_o`. |
 | [14] | GC_SWRST | W1C | `0b0` | General call reset. Set when the target receives a general call whose second byte is `0x06`. The byte is still written to the TRX FIFO. The IP does not reset itself; software decides how to respond. Group `irq_tgt_o`. |
 | [13] | TTX_DONE | W1C | `0b0` | Target transmit done. Set when the external controller NACKs a byte sent by the target, which ends the read. Data left in the TTX FIFO is kept when `TCFG.TTX_ACLR` = 0 and flushed when `TTX_ACLR` = 1. Group `irq_tgt_o`. |
@@ -684,9 +684,9 @@ Table 1-12 shows the TRXDATA bit assignments.
 | Bits | Name | Type | Reset | Function |
 | --- | --- | --- | --- | --- |
 | [31:11] | - | RES0 | - | Reserved, RES0. |
-| [10] | PEC | RO | `0b0` | PEC result. Always 0 when `SMB_CTRL.SMBUS` = 0. Data entry: this byte is a PEC and it is correct. Entry with `TAG` = `0b11`: the previous packet to the target ended with a correct PEC; 0 when there was none. End entry: the last packet to the target ended with a correct PEC; 0 when `DATA` is not `0x00`. Entry with `TAG` = `0b01`: always 0. |
+| [10] | PEC | RO | `0b0` | PEC result. Always 0 when `SMB_CTRL.SMBUS` = 0. Data entry: this byte is a PEC and it is correct. Entry with `TAG` = `0b11`: the previous packet to the target ended with a correct PEC; 0 when there was none or when the transaction has already lost a byte. End entry: the last packet to the target ended with a correct PEC; 0 when `DATA` is not `0x00`. Entry with `TAG` = `0b01`: always 0. |
 | [9:8] | TAG | RO | `0b00` | Entry type.<br><br>`0b00` Data byte received by the target.<br>`0b01` START + address: the first address byte of a transaction ACKed by the target.<br>`0b10` End of a transaction in which the target was addressed. `DATA` tells how it ended.<br>`0b11` Repeated START + address: an address byte ACKed by the target after an Sr, when the same transaction already contained an address byte, also one for another device. |
-| [7:0] | DATA | RO | `0x00` | `TAG` = `0b00`: data byte. `TAG` = `0b01` or `0b11`: address byte `{A[6:0], R/W}`. `TAG` = `0b10`: `0x00` is a STOP; `0x01` means the target released the bus because of `SCL_TOUT` or an SMBus reset sent by the IP; `0x02` means the bus became free by `BUSIDLE.IDLE_VAL` without a STOP. |
+| [7:0] | DATA | RO | `0x00` | `TAG` = `0b00`: data byte. `TAG` = `0b01` or `0b11`: address byte `{A[6:0], R/W}`. `TAG` = `0b10`: `0x00` is a STOP; `0x01` means the target released the bus because of `SCL_TOUT` or an SMBus reset sent by the IP; `0x02` means the bus became free by `BUSIDLE.IDLE_VAL` without a STOP. Bit 7 is set in addition when the target has lost at least one byte of the frame: `0x80`, `0x81`, `0x82`. |
 
 <a id="reg-taddr"></a>
 ### 1.3.12 Target Address Register, TADDR
@@ -1642,7 +1642,9 @@ The TACK characteristics are:
 
 - **Usage constraints**
 
-  A write takes effect only when `HOLD` = 1 and `PSTRB[0]` = 1. `HOLD` returns to 0 right after an accepted write. A byte lane whose strobe is 0 is taken as 0: a write with only `PSTRB[0]` = 1 gives `CNT` = 0. A write without `PSTRB[0]` is ignored. A soft reset releases SCL and returns `HOLD` to 0.
+  A write takes effect only when `HOLD` = 1 and `PSTRB[0]` = 1. `HOLD` is examined when the write is applied in the `I2C_CLK` domain, not when software reads it. `HOLD` returns to 0 right after an accepted write. A byte lane whose strobe is 0 is taken as 0: a write with only `PSTRB[0]` = 1 gives `CNT` = 0. A write without `PSTRB[0]` is ignored. A soft reset releases SCL and returns `HOLD` to 0.
+
+  A late write, when `HOLD` = 0 (for example after `TEXT_TOUT`), is dropped: no error, no event, no effect on later bytes. If the target holds another byte at that moment, even one of a new frame, the write decides for that byte.
 
   Bits `NACK`, `PEC`, `LAST` and field `CNT` are commands for the held byte and the bytes after it, up to the next S/Sr/P or the next hold. They read as 0.
 
@@ -2602,7 +2604,7 @@ The VERSION characteristics are:
 
 - **Attributes**
 
-  VERSION is a 32-bit read-only register at offset 0x0FC from the apb_i2c base address. The reset value is `0x00030500`.
+  VERSION is a 32-bit read-only register at offset 0x0FC from the apb_i2c base address. The reset value is `0x00030600`.
 
 Figure 1-60 shows the VERSION bit assignments.
 
@@ -2617,7 +2619,7 @@ Table 1-61 shows the VERSION bit assignments.
 | Bits | Name | Type | Reset | Function |
 | --- | --- | --- | --- | --- |
 | [31:16] | MAJOR | RO | `0x0003` | Major version. Changes when the register layout is no longer compatible. |
-| [15:8] | MINOR | RO | `0x05` | Minor version. Incremented at every update of the specification. Older drivers keep working as long as `MAJOR` does not change. |
+| [15:8] | MINOR | RO | `0x06` | Minor version. Incremented at every update of the specification. Older drivers keep working as long as `MAJOR` does not change. |
 | [7:0] | PATCH | RO | `0x00` | Patch level. Reserved for a correction between two updates of the specification. |
 
 <a id="reg-sf-cap"></a>

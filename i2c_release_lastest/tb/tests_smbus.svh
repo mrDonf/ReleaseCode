@@ -145,6 +145,156 @@ task automatic tack_wait(input logic [7:0] d, input string msg); /*verilator no_
   wr(A_INTR_STAT, I_TACK_REQ);
 endtask
 
+// ---- late TACK (4.17, R43): a write while the target holds no byte is dropped ----
+task automatic tack_init(input bit text); /*verilator no_inline_task*/
+  ip_init();
+  wr(A_TADDR, 32'h0000_00DA);
+  wr(A_TCFG, TC_ACKCTL);
+  wr(A_SMB_CTRL, SC_BLK_MAX | SC_SMBUS | (text ? SC_TEXT_EN : 0));
+  if (text) wr(A_SMB_TLOW, 32'h0DBB_0001);        // TEXT_TOUT after 2.56 us
+  else      wr(A_TIMEOUT, 32'h8000_0000 | 32'd150);
+  ip_enable(CTRL_EN | CTRL_TGT_EN);
+endtask
+
+task automatic tack_drop(input logic [31:0] v, input string msg); /*verilator no_inline_task*/
+  logic [31:0] s0, s1;
+  rd(A_INTR_STAT, s0);
+  wr(A_TACK, v);                                  // wr checks PSLVERR = 0
+  cfg_sync();
+  rd_bits(A_TACK, 32'h8000_0000, 0, {msg, ": HOLD = 0 after the dropped write"});
+  rd(A_INTR_STAT, s1);
+  check((s1 & ~s0 & EVENT_MASK) === 0, {msg, ": no event from the dropped write"});
+endtask
+
+// Frame A is cut by a timeout while its byte is held, frame B follows. v is written: 0 before the STOP
+// of A, 1 after it, 2 in the address byte of B, 3 in the data byte of B, 4 while B holds a byte
+// (accepted, for the byte that is held now), 5 as the second write for one byte
+task automatic tack_late(input int pos, input logic [31:0] v, input bit text); /*verilator no_inline_task*/
+  string nm;
+  bit    nk;
+  nm = $sformatf("TACK = 0x%04h, late position %0d after %s", v, pos, text ? "TEXT_TOUT" : "SCL_TOUT");
+  nk = pos == 4 && v[0];
+  fork
+    begin
+      ext.start(); xw(8'hB4, 0, "address"); xw(8'h5A, 1, {nm, ": byte without a decision"});
+      if (pos == 0) tack_drop(v, nm);
+      ext.stop();
+    end
+    begin
+      tack_wait(8'h5A, {nm, ", frame A"});
+      wait_ev(text ? I_TEXT_TOUT : I_SCL_TOUT, 10, {nm, ": timeout"});
+    end
+  join
+  settle();
+  if (pos == 1) tack_drop(v, nm);
+  trx_drain();                                    // the held byte was not ACKed: it is no lost byte
+  et_add(TG_START | 32'hB4); et_add(TG_END | (text ? 32'h00 : 32'h01));
+  check_trx({nm, ": frame A"});
+  clr_ev(); mon.clear();
+  fork
+    begin
+      ext.start(); xw(8'hB4, 0, "address"); xw(8'h6B, nk, {nm, ": byte 1 of frame B"});
+      xw(8'h6C, nk, {nm, ": byte 2 of frame B"}); ext.stop();
+    end
+    begin
+      if (pos == 2) begin wait_falls(3, 10, nm);  tack_drop(v, nm); end
+      if (pos == 3) begin wait_falls(12, 10, nm); tack_drop(v, nm); end
+      tack_wait(8'h6B, {nm, ", byte 1 of frame B"});
+      wr(A_TACK, pos == 4 ? v : 32'h0);
+      if (pos == 5) tack_drop(v, nm);
+      if (pos != 4) begin                         // no NACK, CNT, PEC or LAST was kept
+        tack_wait(8'h6C, {nm, ", byte 2 of frame B"}); wr(A_TACK, 32'h0);
+      end
+    end
+  join
+  settle();
+  rd_bits(A_INTR_STAT, I_TACK_REQ | I_TEXT_TOUT | I_SCL_TOUT | I_TRX_OVF | I_PEC_ERR | I_BUS_ERR | I_TSTOP, I_TSTOP, {nm, ": events of frame B"});
+  trx_drain();
+  et_add(TG_START | 32'hB4); if (!nk) begin et_add(32'h6B); et_add(32'h6C); end et_add(TG_END);
+  check_trx({nm, ": frame B"});
+  clr_ev();
+endtask
+
+// The write is moved across the timeout in small steps. It is either accepted before the timeout or
+// dropped, and it never changes the next frame
+task automatic tack_race_tout(); /*verilator no_inline_task*/
+  real   t0, len;
+  logic  n;
+  int    n_acc, n_drop;
+  string nm;
+  n_acc = 0; n_drop = 0; len = 0;
+  tack_init(0);
+  for (int i = -1; i < 14; i++) begin             // -1: only measures the length of the hold
+    nm = $sformatf("TACK near SCL_TOUT, step %0d", i);
+    fork
+      begin ext.start(); xw(8'hB4, 0, "address"); ext.wr_byte(8'h5A, n); ext.stop(); end
+      begin
+        t0 = $realtime;
+        while (scl_oe_o !== 1'b1 && ($realtime - t0) < 30_000.0) #1;
+        t0 = $realtime;
+        if (i < 0) begin
+          while (scl_oe_o === 1'b1 && ($realtime - t0) < 10_000.0) #1;
+          len = $realtime - t0;
+        end else begin
+          #(len - i * (12.0 + tsu_dat(fsp) * TI / 10.0));
+          wr(A_TACK, 32'h0000_0300);              // ACK, CNT = 3
+        end
+      end
+    join
+    settle();
+    if (n === 1'b0) n_acc++; else n_drop++;
+    if (i < 0) check(n === 1'b1, {nm, ": NACK without a write"});
+    rd_bits(A_INTR_STAT, I_SCL_TOUT, n === 1'b0 ? 0 : I_SCL_TOUT, {nm, ": SCL_TOUT exactly when the byte is not ACKed"});
+    rd_bits(A_TACK, 32'h8000_0000, 0, {nm, ": HOLD = 0"});
+    trx_drain();
+    et_add(TG_START | 32'hB4);
+    // accepted, but SCL_TOUT comes in TSU_DAT before SCL is released: the byte is in TRX already
+    if (n === 1'b0 || (i >= 0 && trx_n == 3)) et_add(32'h5A);
+    et_add(TG_END | (n === 1'b0 ? 32'h00 : 32'h01));
+    check_trx({nm, ": TRX"});
+    clr_ev();
+    fork
+      begin ext.start(); xw(8'hB4, 0, "address"); xw(8'h6B, 0, {nm, ": next frame"}); ext.stop(); end
+      begin tack_wait(8'h6B, {nm, ", next frame"}); wr(A_TACK, 32'h0); end
+    join
+    settle(); trx_drain();
+    et_add(TG_START | 32'hB4); et_add(32'h6B); et_add(TG_END); check_trx({nm, ": next frame"});
+    clr_ev();
+  end
+  check(n_acc > 0 && n_drop > 1, $sformatf("TACK near SCL_TOUT: %0d accepted, %0d dropped, both must occur", n_acc, n_drop));
+endtask
+
+// The write (NACK) is moved across the start of the hold: dropped before it, accepted after it
+task automatic tack_race_hold(); /*verilator no_inline_task*/
+  logic        n;
+  logic [31:0] d;
+  int          n_acc, n_drop;
+  string       nm;
+  n_acc = 0; n_drop = 0;
+  tack_init(0);
+  for (int i = 0; i < 14; i++) begin
+    nm = $sformatf("TACK near the start of the hold, step %0d", i);
+    mon.clear();
+    fork
+      begin ext.start(); xw(8'hB4, 0, "address"); ext.wr_byte(8'h6B, n); ext.stop(); end
+      begin
+        wait_falls(17, 20, nm);                   // the hold begins after fall 18
+        #(ext.t_low + ext.t_high - 180.0 + 20.0 * i);
+        wr(A_TACK, 32'h0000_0001);
+        #300 rd(A_TACK, d);
+        if (d[31]) begin n_drop++; wr(A_TACK, 32'h0); end else n_acc++;
+      end
+    join
+    settle();
+    check(n === !d[31], {nm, d[31] ? ": dropped, the later ACK counts" : ": accepted, NACK"});
+    rd_bits(A_INTR_STAT, I_SCL_TOUT | I_TRX_OVF, 0, {nm, ": no error event"});
+    trx_drain();
+    et_add(TG_START | 32'hB4); if (d[31]) et_add(32'h6B); et_add(TG_END); check_trx(nm);
+    clr_ev();
+  end
+  check(n_acc > 0 && n_drop > 0, $sformatf("TACK near the start of the hold: %0d accepted, %0d dropped, both must occur", n_acc, n_drop));
+endtask
+
 task automatic t_tack(); /*verilator no_inline_task*/
   if (no_smbus()) return;
   ip_init();
@@ -221,6 +371,13 @@ task automatic t_tack(); /*verilator no_inline_task*/
   trx_drain();
   et_add(TG_START | 32'hB4); et_add(32'h41); et_add(32'h42); et_add(TG_END);
   check_trx("ACKCNT and LAST");
+  for (int text = 0; text < 2; text++) begin
+    tack_init(text != 0);
+    for (int pos = 0; pos < 6; pos++)
+      tack_late(pos, ((pos + text) & 1) != 0 ? 32'h0000_0306 : 32'h0000_0001, text != 0);
+  end
+  tack_race_tout();
+  tack_race_hold();
 endtask
 
 // 4.22, 6.22

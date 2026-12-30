@@ -144,8 +144,41 @@ task automatic ufm_frame(input logic [7:0] a, input logic [7:0] d0, input int n)
   ext.stop();
 endtask
 
+// 4.5.2, R44: end entry of a frame that has lost a byte. TRX_OVF = 1 in this very transaction, PEC = 0
+localparam logic [31:0] TG_END_LOST = TG_END | 32'h80;
+
+// 4.27.3: several frames in TRX, only some of them have lost a byte. k = place in frame 2 where TRX
+// has no space: 0 address, 1 first data byte, 2 last data byte, 3 frame 2 just fits
+task automatic ufm_lost(input int k); /*verilator no_inline_task*/
+  string nm;
+  int    p;
+  nm = $sformatf("UFm, no space for byte %0d of frame 2", k);
+  p  = TFIFO_DEPTH - 3 - k;                       // frame 1 leaves k + 1 free entries
+  ufm_frame(8'h74, 8'h30, p); settle();
+  rd_bits(A_INTR_STAT, I_TRX_OVF | I_TSTOP, I_TSTOP, {nm, ": events of frame 1"}); clr_ev();
+  ufm_frame(8'h56, 8'hC1, 2); settle();
+  rd_bits(A_INTR_STAT, I_TRX_OVF, k < 3 ? I_TRX_OVF : 0, {nm, ": TRX_OVF"}); clr_ev();
+  ufm_frame(8'h74, 8'hD1, 1); settle();           // frame 3: no space even for the address, no entry at all
+  rd_bits(A_INTR_STAT, I_TRX_OVF, I_TRX_OVF, {nm, ": TRX_OVF in frame 3"}); clr_ev();
+  for (int i = 0; i < p + 2; i++) begin           // software takes only frame 1
+    rd(A_TRXDATA, trx[trx_n]); trx_n++;
+  end
+  settle();
+  ufm_frame(8'h56, 8'hE1, 1); settle();
+  rd_bits(A_INTR_STAT, I_TRX_OVF | I_TSTOP, I_TSTOP, {nm, ": events of frame 4"}); clr_ev();
+  trx_drain();
+  et_add(TG_START | 32'h74); for (int i = 0; i < p; i++) et_add(32'h30 + i); et_add(TG_END);
+  if (k > 0) begin
+    et_add(TG_START | 32'h56); for (int i = 0; i < k - 1 && i < 2; i++) et_add(32'hC1 + i);
+    et_add(k < 3 ? TG_END_LOST : TG_END);
+  end
+  et_add(TG_START | 32'h56); et_add(32'hE1); et_add(TG_END);
+  check_trx({nm, ": bit 7 only in the end entry of frame 2"});
+endtask
+
 task automatic t_ufm_tgt(); /*verilator no_inline_task*/
   int n;
+  logic [7:0] c;
   ip_init(UFM);
   wr(A_TADDR,   32'h0000_ABBA);                   // slots 0x3A, 0x2B
   wr(A_TADDR10, 32'h0000_82A5);
@@ -192,11 +225,35 @@ task automatic t_ufm_tgt(); /*verilator no_inline_task*/
   ufm_frame(8'h74, 8'h80, n); settle();
   rd_bits(A_INTR_STAT, I_TRX_OVF | I_TSTOP, I_TRX_OVF | I_TSTOP, "events of a UFm overrun");
   trx_drain();
-  et_add(TG_START | 32'h74); for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'h80 + i); et_add(TG_END);
-  check_trx("UFm overrun"); clr_ev();
+  et_add(TG_START | 32'h74); for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'h80 + i); et_add(TG_END_LOST);
+  check_trx("UFm overrun: end entry with bit 7 = 1"); clr_ev();
   ufm_frame(8'h74, 8'h21, 2); settle(); trx_drain();
   et_add(TG_START | 32'h74); et_add(32'h21); et_add(32'h22); et_add(TG_END);
-  check_trx("UFm frame after an overrun");
+  check_trx("UFm frame after an overrun"); clr_ev();
+  for (int k = 0; k < 4 && k < TFIFO_DEPTH - 3; k++) ufm_lost(k);
+  // ---- bit 7 covers the whole transaction, across every Sr ----
+  ext.start(); xw(8'h74, 1, "address");           // lost data byte, then a complete part after the Sr
+  for (int i = 0; i < TFIFO_DEPTH - 1; i++) xw(8'h40 + 8'(i), 1, "data");
+  settle(); trx_drain(); settle();
+  ext.restart(); xw(8'h56, 1, "address after the Sr"); xw(8'h5A, 1, "data"); ext.stop(); settle();
+  rd_bits(A_INTR_STAT, I_TRX_OVF | I_TSTOP, I_TRX_OVF | I_TSTOP, "events: byte lost before an Sr");
+  trx_drain();
+  et_add(TG_START | 32'h74); for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'h40 + i);
+  et_add(TG_RSTART | 32'h56); et_add(32'h5A); et_add(TG_END_LOST);
+  check_trx("UFm byte lost before an Sr"); clr_ev();
+  ext.start(); xw(8'h74, 1, "address");           // everything fits, only the address after the Sr is lost
+  for (int i = 0; i < TFIFO_DEPTH - 2; i++) xw(8'h60 + 8'(i), 1, "data");
+  settle(); rd_bits(A_INTR_STAT, I_TRX_OVF, 0, "no TRX_OVF before the Sr");
+  ext.restart(); xw(8'h56, 1, "address after the Sr"); ext.stop(); settle();
+  rd_bits(A_INTR_STAT, I_TRX_OVF | I_TSTOP, I_TRX_OVF | I_TSTOP, "events: address lost after an Sr"); clr_ev();
+  et_add(TG_START | 32'h74); for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'h60 + i); et_add(TG_END_LOST);
+  // TRX is full now: the first address of the next frame is lost, the one after its Sr is accepted
+  ext.start(); xw(8'h74, 1, "address without space"); settle(); trx_drain(); settle();
+  ext.restart(); xw(8'h56, 1, "address after the Sr"); xw(8'hA5, 1, "data"); ext.stop(); settle();
+  rd_bits(A_INTR_STAT, I_TRX_OVF | I_TSTOP, I_TRX_OVF | I_TSTOP, "events: first address lost"); clr_ev();
+  trx_drain();
+  et_add(TG_RSTART | 32'h56); et_add(32'hA5); et_add(TG_END_LOST);
+  check_trx("UFm address lost after an Sr, then before an Sr");
   check(n_scl_oe == 0 && n_sda_oe == 0 && ufm_pp_en_o === 1'b0, "R38: a UFm target never drives a line");
   if (!SMBUS_EN) return;
   // ---- PEC result only in the end entry (4.27.3) ----
@@ -204,6 +261,16 @@ task automatic t_ufm_tgt(); /*verilator no_inline_task*/
   wr(A_TADDR, 32'h0000_00DA); wr(A_SMB_CTRL, SC_BLK_MAX | SC_SMBUS);
   ip_enable(CTRL_EN | CTRL_TGT_EN);
   ext.set_ufm();
+  // correct PEC on the bus, but TRX lacks a byte: PEC = 0 in the end entry (4.5.2, 4.16.4)
+  ext.start(); xw(8'hB4, 1, "address"); c = crc8(8'h00, 8'hB4);
+  for (int i = 0; i < TFIFO_DEPTH - 1; i++) begin
+    xw(8'h10 + 8'(i), 1, "data"); c = crc8(c, 8'h10 + 8'(i));
+  end
+  xw(c, 1, "PEC"); ext.stop(); settle();
+  rd_bits(A_INTR_STAT, I_TRX_OVF | I_PEC_ERR, I_TRX_OVF, "events: correct PEC, byte lost"); clr_ev();
+  trx_drain();
+  et_add(TG_START | 32'hB4); for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'h10 + i); et_add(TG_END_LOST);
+  check_trx("UFm packet with a correct PEC and a lost byte: PEC = 0, bit 7 = 1");
   for (int bad = 0; bad < 2; bad++) begin
     ext.start(); xw(8'hB4, 1, "address"); xw(8'h21, 1, "data"); xw(8'h34, 1, "data"); xw(8'h12, 1, "data");
     xw(8'h3B ^ 8'(bad), 1, "PEC"); ext.stop(); settle();

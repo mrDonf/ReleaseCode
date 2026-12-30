@@ -3,7 +3,7 @@
 | Item | Value |
 |---|---|
 | IP name | `apb_i2c` |
-| Document version | 3.5 |
+| Document version | 3.6 |
 | Date | 2026-12-28 |
 | Bus host | AMBA APB4 (32-bit data, 12-bit address) |
 | Purpose | Complete specification for the RTL design of the I2C module |
@@ -210,7 +210,7 @@ The reset values of the timing registers are chosen for **f_I2C_CLK = 100 MHz, S
 | `TFIFO_DEPTH` | `FIFO_DEPTH` | 4, 8, 16, 32 | Depth of the TTX FIFO and the TRX FIFO (target role). Readable in `PARAM.TFIFO_DEPTH`. An SoC that uses only one role sets the depth of the other role to 4 |
 | `APB_AW` | 12 | 12 | Width of PADDR (4 KB region) |
 | `DEVID_RST` | `24'h000000` | 24-bit | Reset value of register `DEVID` |
-| `VERSION` | `32'h0003_0500` | — | Value of register `VERSION` |
+| `VERSION` | `32'h0003_0600` | — | Value of register `VERSION` |
 | `UDID_RST` | `128'h0` | 128-bit | Reset value of `UDID3`–`UDID0` |
 | `SMBUS_EN` | 1 | 0, 1 | 0: remove the PEC, the SMBus timers, the ARA and ARP. Remaining behavior: 2.4 |
 | `ARP_EN` | 1 | 0, 1 | 0: remove the ARP block (2.4). 1 is legal only when `SMBUS_EN = 1` |
@@ -449,7 +449,7 @@ States that are meaningful only for RTL debugging are **not** brought out: SCL/S
 - A write takes effect at the PCLK edge that ends the access phase (`PSEL & PENABLE & PWRITE & PREADY`) — exactly once, even if the access phase has wait states.
 - Read: `PRDATA` is valid in the access phase when `PREADY = 1`. The FIFO pop (`CRXDATA`/`TRXDATA`) occurs at the edge that ends the access phase (`PSEL & PENABLE & ~PWRITE & PREADY`).
 - Read of `CRXDATA` or `TRXDATA` while the FIFO is draining after a flush command (at most as many `PCLK` cycles as the depth of the FIFO), or while `CTRL.SWRST` reads 1: the FIFO is treated as empty (3.7). Software that waits until `STATUS` reports data never meets this case.
-- `TACK`: accepted when `PSTRB[0] = 1` and `HOLD = 1`. With `PSTRB[0]` only: `CNT` is taken as 0, that is, every byte after the held byte is held (or NACKed, or checked as the PEC, depending on `LAST` and `PEC`). Without `PSTRB[0]`: the whole write is ignored and SCL stays held.
+- `TACK`: accepted when `PSTRB[0] = 1` and the target holds a byte (`HOLD = 1`) when the write is applied; otherwise the write is dropped (4.17). With `PSTRB[0]` only: `CNT` is taken as 0, that is, every byte after the held byte is held (or NACKed, or checked as the PEC, depending on `LAST` and `PEC`). Without `PSTRB[0]`: the whole write is ignored and SCL stays held.
 - `CTRL`: each group of bits needs its own byte lane: `[4:0]` needs `PSTRB[0]`, `[11:8]` needs `PSTRB[1]`, `[18:16]` needs `PSTRB[2]`, `SWRST` needs `PSTRB[3]`. A write with only `PSTRB[3]` and `SWRST = 1` keeps `HS_EN` and `STARTBYTE_EN` unchanged.
 - The raw data of a `CNT` or `BLK` command can be written to `CMD` with 8-bit accesses (only `PSTRB[0]` = 1).
 - `PSTRB`: an RW register updates only the bytes whose strobe is 1. FIFO push registers (`CMD`, `TTXDATA`): the push occurs when `PSTRB != 4'b0000`, and byte lanes with strobe = 0 are taken as 0. W1C/W1SC registers: a lane with strobe = 0 has no effect.
@@ -470,6 +470,7 @@ States that are meaningful only for RTL debugging are **not** brought out: SCL/S
 | Write that needs the `I2C_CLK` side while `CLKMON.STALL = 1` (4.13.7) | PSLVERR = 1; write ignored, readback copy unchanged |
 | Write to an RO register / read of a WO register | No error; write ignored; read returns 0 |
 | Write to a locked register while `CTRL.EN = 1` | No error; write ignored |
+| Write to `TACK` while the target holds no byte (4.17) | No error; the write is ignored |
 | Access to a register of a function that is not synthesized (`SMBUS_EN`, `ARP_EN`, `DMA_CH`, `ASYNC_CLK`, `SAFETY_LVL`; 2.4) | No error; read returns 0, write ignored |
 | `SF_CTRL.APBCHK_EN = 1` and an APB request signal has wrong parity (12.6.1) | PSLVERR = 1; write ignored; read returns 0; no entry is removed from a FIFO; set `SF_FSTAT.APB_PE` |
 | Read of `CRXDATA`/`TRXDATA` when the entry has an uncorrectable error (12.6.3) | PSLVERR = 1; PRDATA = 0; the entry is removed; set `SF_FSTAT.FIFO_UE`; `INTR_STAT.FIFO_ERR` is not set |
@@ -1016,11 +1017,26 @@ Each entry has 11 bits `{PEC, TAG, DATA}`, read through `TRXDATA`. Bit `PEC` of 
 | `2'b00` | Data byte received (target-receiver) | Data byte |
 | `2'b01` | First address byte of the transaction that was ACKed (after S; or after `S + START byte + Sr`, `S + Hs controller code + Sr`) | `{A[6:0], R/W}` |
 | `2'b11` | Repeated START + ACKed address byte, when a real address byte has already occurred in the same transaction, including the address of another device | `{A[6:0], R/W}` |
-| `2'b10` | End entry of a transaction in which the target was addressed | `0x00`: STOP. `0x01`: bus released because of `SCL_TOUT`, or because of an SMBus reset by the IP itself (4.21.2). `0x02`: bus free through `IDLE_VAL` without a STOP (4.5.9) |
+| `2'b10` | End entry of a transaction in which the target was addressed | `0x00`: STOP. `0x01`: bus released because of `SCL_TOUT`, or because of an SMBus reset by the IP itself (4.21.2). `0x02`: bus free through `IDLE_VAL` without a STOP (4.5.9). Bit 7 = 1: the frame has lost a byte (see below) |
 
 Space reservation rule: an address/data entry is pushed only when TRX has **≥ 2 free entries**, so that there is always space for the end entry. The end entry needs only 1 free entry. NACKed bytes are not pushed. Consequence: before the transaction ends, TRX holds at most `TFIFO_DEPTH − 1` entries, so `TRX_THR` is effective up to `TFIFO_DEPTH − 2`, and the DMA block must be ≤ `TFIFO_DEPTH − 1` (4.9.2).
 
 The address entry is also pushed for a read transaction (R/W = 1), so that SW knows which address/direction was requested.
+
+**A frame that has lost a byte: bit 7 of `DATA` in the end entry.** `INTR_STAT.TRX_OVF` is one flag for the whole FIFO. When TRX holds several frames, it does not tell which frame lacks a byte. The end entry of that very frame does:
+
+| `DATA` of the end entry | The frame ended because of | Data |
+|---|---|---|
+| `0x00` | STOP | The target has lost no byte |
+| `0x01`, `0x02` | `SCL_TOUT` or an SMBus reset; bus free without a STOP | The frame was cut off, but the bytes before that are complete |
+| `0x80`, `0x81`, `0x82` | As for `0x00`, `0x01`, `0x02` | The target has lost at least one byte of the frame |
+
+- Bit 7 is 1 if, and only if, `TRX_OVF` occurred in this very transaction: TRX lacked space for an address or data byte (UFm, or `NOSTRETCH = 1`), or an ACKed byte waiting for space was dropped because of `SCL_TOUT` or `TEXT_TOUT`. A byte NACKed on purpose by software (`TNACK`, `TACK`, wrong PEC) does not count as a lost byte.
+- The bit covers the whole transaction, across every Sr, because each transaction has only one end entry.
+- Rule for software: discard a frame with bit 7 = 1. The other frames in the FIFO remain usable. Do not use `TRX_OVF` to choose the frame to discard; this flag only serves for logging and for tuning the threshold.
+- When bit 7 is 1, bit `PEC` of the end entry is always 0. The CRC is computed on the bus, so it is still correct when the FIFO lacks a byte.
+- The way the frame ended is in `DATA[1:0]`. Software that compares `DATA` with `0x01` or `0x02` must mask bit 7 first.
+- If there was no space even for the address byte and no other address was accepted in that transaction, the whole frame leaves no entry, not even an end entry. Only `TRX_OVF` reports this. To find out which frame is missing, put a sequence number in the data.
 
 #### 4.5.3 Target receiver
 
@@ -1156,8 +1172,8 @@ Global transitions (highest priority): `start_det` → `ADDRESS`; `stop_det` →
 | `CTRL.SWRST` | TRX is flushed | no | flushed | 0 | 0 | Initialize again |
 
 - Rule for software and DMA: every frame that has an address entry gets **exactly one** entry with `TAG = 2'b10`, unless software itself disables the IP, performs a soft reset or flushes TRX. DMA with `PFC = 1` therefore always ends frame by frame and never merges two frames into one buffer.
-- Software examines `DATA` of the end entry: a value other than `0x00` means an incomplete frame. With `0x01` there is no `TSTOP`; software learns about it through `SCL_TOUT`, `TRX_THR` or `DMA_DONE`.
-- `TSTOP` means "the frame has ended": a STOP occurred (`DATA = 0x00`), or the bus was left free without a STOP (`0x02`).
+- Software examines `DATA` of the end entry: a value other than `0x00` means an incomplete frame: cut off (bits [1:0]), or with a lost byte (bit 7, 4.5.2). The table above gives the values when no byte was lost; if a byte was lost, bit 7 is set in addition, for example `0x81`. With `0x01` there is no `TSTOP`; software learns about it through `SCL_TOUT`, `TRX_THR` or `DMA_DONE`.
+- `TSTOP` means "the frame has ended": a STOP occurred (`DATA[1:0] = 0`), or the bus was left free without a STOP (`DATA[1:0] = 2`).
 - A controller that holds SCL high for longer than `IDLE_VAL` in the middle of a transaction is considered to have left. The target does not ACK the rest of that transaction. `IDLE_VAL` must therefore be longer than the longest SCL-high phase on the bus.
 - If the controller disappears exactly while the target is pulling SDA = 0, the bus does not become free again. `SDA_TOUT` reports this case (4.20.1), and a bus clear from any controller also releases SDA.
 - The end entry never lacks space, thanks to the reservation rule in 4.5.2.
@@ -1926,8 +1942,8 @@ The packet sent to the IP (`0x5A`) has a wrong PEC, the packet sent to `0x5B` ha
 | Entry in TRX | `TRXDATA.PEC` |
 |---|---|
 | `TAG = 10`, `DATA = 0x00` | Result of the most recent packet sent to the IP |
-| `TAG = 10`, `DATA = 0x01` or `0x02` | 0: incomplete packet |
-| `TAG = 11` | Result of the previous packet sent to the IP in the same transaction, 0 if there was none. Needed only when a Group Command contains packets for two addresses of the IP |
+| `TAG = 10`, `DATA` not `0x00` | 0: the packet is incomplete or has lost a byte (4.5.2) |
+| `TAG = 11` | Result of the previous packet sent to the IP in the same transaction, 0 if there was none or if the transaction has already lost a byte. Needed only when a Group Command contains packets for two addresses of the IP |
 | `TAG = 01` | 0 |
 | `TAG = 00` (data) | 1 if this byte was declared as the PEC (`TACK.PEC`) and is correct; 0 in every other case |
 
@@ -1960,6 +1976,23 @@ When software writes `TACK`:
 - `ACKCTL` is ignored in Hs-mode (the standard allows stretching only after the ACK bit) and when `NOSTRETCH = 1`.
 - `TNACK = 1` wins: the byte is NACKed and not held.
 - The hold time counts in tLOW:TEXT (4.20).
+
+**Late `TACK`.** Software can write `TACK` after the target has stopped holding the byte, because a timeout has occurred or the controller has moved on to another frame. Hardware does not store the write for later use, and does not know which byte the write was meant for. It only examines whether the target holds a byte at the very moment when the write is applied in the `I2C_CLK` domain:
+
+| When the write is applied | Result |
+|---|---|
+| `HOLD = 0`: a timeout has occurred, waiting for S/Sr/P, receiving a byte of a new frame, idle, or the byte already has a decision | The write is dropped. No `PSLVERR`, no event, no effect on any byte or frame |
+| `HOLD = 1`: the target holds a byte, even a byte of a new frame | The write is accepted and applied to the byte that is held **now** |
+
+- If a timeout falls in the same cycle as the write, the timeout has priority and the write is dropped.
+- The second row is the only exception in which a late decision takes effect: the new frame also holds a byte, and the decision meant for the old byte is applied to the new one. Software must avoid this case.
+- `HOLD` reads 0 after the write, whether the write was accepted or dropped. To tell the two apart, examine `INTR_STAT.TEXT_TOUT` and `INTR_STAT.SCL_TOUT`.
+
+Rules for software:
+
+1. Read `TACK`, decide from the `DATA` of that very read, and write `TACK` in the same interrupt service.
+2. If the decision has to be deferred (for example to a task), do the following right before the write: read `TACK` again, then read `INTR_STAT`. Write only if `HOLD = 1` and neither `TEXT_TOUT` nor `SCL_TOUT` has been set since `DATA` was read. The write must follow the second read within 9 SCL cycles. This limit is safe, because after a timeout the next hold needs at least one address byte and one data byte, that is 18 SCL cycles.
+3. On `TEXT_TOUT` or `SCL_TOUT`: drop the pending decision and return the packet state of the software to the start of a packet.
 
 <p align="center"><img src="figures/fig_tgt_pec_rx.svg" alt="Figure 4-20 The target receives a Write Word with PEC"></p>
 <p align="center"><em>Figure 4-20 The target receives a Write Word with PEC</em></p>
@@ -2046,7 +2079,7 @@ Event `INTR_STAT.QUICK` is set when S/Sr/P comes right after the ACK bit of the 
 
 #### 4.19.5 Always ACK the own address
 
-SMBus requires a device to ACK its address even when it is busy. When `NOSTRETCH = 0` this is always the case (4.5.1). When `NOSTRETCH = 1` and TRX has not enough space, `TCFG.AACK = 1` replaces the NACK by: ACK the address, drop the address entry, set `TRX_OVF`, then NACK every written data byte or return `0xFF` for every read byte. The rest of the transaction leaves no other trace: `TADDR`, `TSTOP` and `TTX_DONE` are not set, TRX is not written, `TSTAT` does not change.
+SMBus requires a device to ACK its address even when it is busy. When `NOSTRETCH = 0` this is always the case (4.5.1). When `NOSTRETCH = 1` and TRX has not enough space, `TCFG.AACK = 1` replaces the NACK by: ACK the address, drop the address entry, set `TRX_OVF`, then NACK every written data byte or return `0xFF` for every read byte. The rest of the transaction leaves no other trace: `TADDR`, `TSTOP` and `TTX_DONE` are not set, TRX is not written, `TSTAT` does not change. If this address comes after an Sr, in a transaction in which the target has already been addressed, the end entry of that transaction has bit 7 = 1 (4.5.2).
 
 ### 4.20 SMBus timeouts and STOP after a timeout
 
@@ -2337,10 +2370,19 @@ The target role works only while `CTRL_EN = 0`. When `CTRL_EN = TGT_EN = 1`, the
 | Matching write address (slots 0–3, 10-bit, general call) | The address entry goes to TRX, `TADDR` is set, SDA is not pulled. "The target ACKs" in this document then reads as "the target matches" |
 | Address with R/W = 1 | No match, ignored |
 | Data byte | Goes to TRX. The target never pulls SCL: `NOSTRETCH` is taken as 1 |
-| TRX has fewer than 2 free entries | The byte is lost. `TRX_OVF` is set, the rest of the frame is ignored until Sr or STOP, and the end entry is still written. Software discards the whole frame when `TRX_OVF` is set |
+| TRX has fewer than 2 free entries | The byte is lost. `TRX_OVF` is set, the rest of the frame is ignored until Sr or STOP, and the end entry is still written, with bit 7 of `DATA` = 1. Software discards exactly the frame that has this bit (4.5.2) |
 | `ACKCTL`, `AACK`, `QUICK_RD`, Device ID, ARA, ARP | No effect: all of them need to drive SDA or need the read direction |
-| PEC (`SMB_CTRL.SMBUS = 1`) | The CRC is checked over the whole packet. The result is only in bit `PEC` of the end entry; `PEC_ERR` is not set, because there is no ACK per byte (4.16.4) |
+| PEC (`SMB_CTRL.SMBUS = 1`) | The CRC is checked over the whole packet. The result is only in bit `PEC` of the end entry; `PEC_ERR` is not set, because there is no ACK per byte (4.16.4). A frame that has lost a byte always has `PEC = 0` |
 | `QUICK` (write address followed by a STOP), `GC_SWRST`, `TSTOP`, wake-up | Work |
+
+In UFm the controller does not know that the target has lost a byte, and several frames can arrive before software drains TRX. Example with four consecutive frames:
+
+| Frame on the bus | In TRX | Software |
+|---|---|---|
+| 1: enough space | address, D0, D1, `{10, 0x00}` | Processes it |
+| 2: TRX has no space at D1 | address, D0, `{10, 0x80}` | Discards it |
+| 3: no space even for the address byte | nothing | Does not see this frame; only `TRX_OVF` |
+| 4: software has drained part of TRX | address, D0, D1, `{10, 0x00}` | Processes it |
 
 At 5 MHz one byte takes 1.8 µs. A TRX FIFO of 16 entries holds about 28 µs of data, so a frame longer than 14 bytes needs DMA or a CPU that drains the FIFO in time.
 
@@ -2435,7 +2477,7 @@ The base address is assigned by the SoC (`I2C_BASE`), 4 KB region. All registers
 | `0x0E0` | `UFMCFG` | RW (lock) | `0x0000_0000` | Selects Ultra Fast-mode for the bus (section 4.27) |
 | `0x0E4` | `SMB_APIN` | RW/W1C/RO | `0x0000_0000` | Shows whether another device pulls the SMBALERT# pin low, and enables its interrupt (section 4.26) |
 | `0x0F8` | `PARAM` | RO | `0x0011FF00` + `FIFO_DEPTH` + (`TFIFO_DEPTH` << 24) + (`SAFETY_LVL` << 17) | Tells software the hardware configuration of the IP: FIFO depths and the feature blocks that are present |
-| `0x0FC` | `VERSION` | RO | `0x0003_0500` | Reports the IP version |
+| `0x0FC` | `VERSION` | RO | `0x0003_0600` | Reports the IP version |
 | `0x100` | `SF_CAP` | RO | `0x0000_0001` or `0x0000_0212` | Tells software the safety level the IP was synthesized with |
 | `0x104` | `SF_KEY` | WO/RO | `0x0000_0000` | Opens and closes the lock of the safety registers, and of the configuration registers when `SF_CTRL.CFG_LOCK` = 1 |
 | `0x108` | `SF_CTRL` | RW (key) | `0x0000_0000` | Enables the safety mechanisms that must be configured first, or that need the cooperation of an external device |
@@ -2568,7 +2610,7 @@ The three registers have the same bit layout. `INTR_EN`: 1 = the corresponding b
 | 13 | `TTX_DONE` | W1C | 0 | Target transmit done. Set when the external controller NACKs a byte sent by the target, which ends the read. Data left in the TTX FIFO is kept when `TCFG.TTX_ACLR` = 0 and flushed when `TTX_ACLR` = 1. Group `irq_tgt_o`. |
 | 14 | `GC_SWRST` | W1C | 0 | General call reset. Set when the target receives a general call whose second byte is `0x06`. The byte is still written to the TRX FIFO. The IP does not reset itself; software decides how to respond. Group `irq_tgt_o`. |
 | 15 | `HS_DET` | W1C | 0 | Hs-mode detected. Set when the bus monitor receives an Hs controller code (`0000_1xxx`) followed by a NACK, whether sent by the IP or by another controller. For a code sent by the IP itself, the bit is set regardless of the ACK bit level (section 4.3.4). Group `irq_tgt_o`. |
-| 16 | `TRX_OVF` | W1C | 0 | Target receive overflow. Set when `TCFG.NOSTRETCH` = 1 and the TRX FIFO lacks space; the target NACKs and discards the byte. Also set when an ACKed byte that waits for space in the TRX FIFO is dropped because of `SCL_TOUT` or `TEXT_TOUT`. Group `irq_err_o`. |
+| 16 | `TRX_OVF` | W1C | 0 | Target receive overflow. Set when `TCFG.NOSTRETCH` = 1 and the TRX FIFO lacks space; the target NACKs and discards the byte. Also set when an ACKed byte that waits for space in the TRX FIFO is dropped because of `SCL_TOUT` or `TEXT_TOUT`. This flag does not tell which frame lost a byte: see bit 7 of `TRXDATA.DATA` in the end entry (section 4.5.2). Group `irq_err_o`. |
 | 17 | `TTX_UNF` | W1C | 0 | Target transmit underflow. The target had to send a byte with an empty TTX FIFO while not allowed to hold SCL, and sent `0xFF` instead. Occurs when `TCFG.NOSTRETCH` = 1, or when `TCFG.QUICK_RD` = 1 and the controller reads the whole first byte. Group `irq_err_o`. |
 | 18 | `SCL_TOUT` | W1C | 0 | SCL timeout. Set when `TIMEOUT.TOUT_EN` = 1 and SCL stays low for `TIMEOUT.TOUT_VAL` `I2C_CLK` cycles; set once per SCL-low interval. The target releases the bus. With `RECOV.TOUT_STOP` = 0, the controller releases the bus. With `TOUT_STOP` = 1, the controller ends the byte and sends a STOP; if SCL stays low for another `TOUT_VAL` cycles, the bit is set a second time and the controller releases the bus (section 4.20). Group `irq_err_o`. |
 | 19 | `BUS_ERR` | W1C | 0 | Bus error. Set when the bus monitor detects a START or STOP at an illegal position within a byte. If the controller owns the bus, the transfer is aborted without a STOP. If it is waiting for the bus, its command is not affected. Group `irq_err_o`. |
@@ -2751,9 +2793,9 @@ Pops the oldest entry recorded by the target (address, data or STOP) from the TR
 
 | Bit | Name | Access | Reset | Description |
 |---|---|---|---|---|
-| 7:0 | `DATA` | RO | 0 | `TAG` = `0b00`: data byte. `TAG` = `0b01` or `0b11`: address byte `{A[6:0], R/W}`. `TAG` = `0b10`: `0x00` is a STOP; `0x01` means the target released the bus because of `SCL_TOUT` or an SMBus reset by the IP; `0x02` means the bus became free by `BUSIDLE.IDLE_VAL` without a STOP (section 4.5.9). |
+| 7:0 | `DATA` | RO | 0 | `TAG` = `0b00`: data byte. `TAG` = `0b01` or `0b11`: address byte `{A[6:0], R/W}`. `TAG` = `0b10`: `0x00` is a STOP; `0x01` means the target released the bus because of `SCL_TOUT` or an SMBus reset by the IP; `0x02` means the bus became free by `BUSIDLE.IDLE_VAL` without a STOP (section 4.5.9). Bit 7 is set in addition when the target has lost at least one byte of the frame: `0x80`, `0x81`, `0x82` (section 4.5.2). |
 | 9:8 | `TAG` | RO | 0 | Entry type.<br>`0b00`: Data byte received by the target.<br>`0b01`: START + address: the first address byte of a transaction ACKed by the target.<br>`0b10`: End of a transaction in which the target was addressed. `DATA` tells how it ended.<br>`0b11`: Repeated START + address: an address byte ACKed by the target after an Sr, when the same transaction already contained an address byte, also one for another device. |
-| 10 | `PEC` | RO | 0 | PEC result (section 4.16.4). Always 0 when `SMB_CTRL.SMBUS` = 0. Data entry: this byte is a PEC and it is correct. Entry with `TAG` = `0b11`: the previous packet to the target ended with a correct PEC; 0 when there was none. End entry: the last packet to the target ended with a correct PEC; 0 when `DATA` is not `0x00`. Entry with `TAG` = `0b01`: always 0. |
+| 10 | `PEC` | RO | 0 | PEC result (section 4.16.4). Always 0 when `SMB_CTRL.SMBUS` = 0. Data entry: this byte is a PEC and it is correct. Entry with `TAG` = `0b11`: the previous packet to the target ended with a correct PEC; 0 when there was none or when the transaction has already lost a byte. End entry: the last packet to the target ended with a correct PEC; 0 when `DATA` is not `0x00`. Entry with `TAG` = `0b01`: always 0. |
 | 31:11 | — | — | 0 | Reserved |
 
 - Each read pops one entry (section 3.6).
@@ -3117,7 +3159,7 @@ Reports the handshake state of the DMA channel and the events that have occurred
 | Bit | Name | Access | Reset | Description |
 |---|---|---|---|---|
 | 7:0 | `PATCH` | RO | `0x00` | Patch level. Reserved for a correction between two updates of the specification. |
-| 15:8 | `MINOR` | RO | `0x05` | Minor version. Incremented at every update of the specification. Older drivers keep working as long as `MAJOR` does not change. |
+| 15:8 | `MINOR` | RO | `0x06` | Minor version. Incremented at every update of the specification. Older drivers keep working as long as `MAJOR` does not change. |
 | 31:16 | `MAJOR` | RO | `0x0003` | Major version. Changes when the register layout is no longer compatible. |
 
 - Drivers should check `MAJOR` before using the other registers (section 6.1). A driver that uses `STATUS.CTRL_WAIT`, or uses `CTRL.CMD_FLUSH` to drop a START command that waits for the bus, needs `MINOR` ≥ 2.
@@ -3185,7 +3227,8 @@ Lets software inspect the held byte and decide between ACK and NACK (section 4.1
 | 30:24 | — | — | 0 | Reserved |
 | 31 | `HOLD` | RO | 0 | The target is holding SCL before the ACK bit and waits for a `TACK` write. |
 
-- A write takes effect only when `HOLD` = 1 and `PSTRB[0]` = 1. `HOLD` returns to 0 right after an accepted write. A byte lane whose strobe is 0 is taken as 0: a write with only `PSTRB[0]` = 1 gives `CNT` = 0. A write without `PSTRB[0]` is ignored. A soft reset releases SCL and returns `HOLD` to 0.
+- A write takes effect only when `HOLD` = 1 and `PSTRB[0]` = 1. `HOLD` is examined when the write is applied in the `I2C_CLK` domain, not when software reads it. `HOLD` returns to 0 right after an accepted write. A byte lane whose strobe is 0 is taken as 0: a write with only `PSTRB[0]` = 1 gives `CNT` = 0. A write without `PSTRB[0]` is ignored. A soft reset releases SCL and returns `HOLD` to 0.
+- A late write, when `HOLD` = 0 (for example after `TEXT_TOUT`), is dropped: no error, no event, no effect on later bytes. If the target holds another byte at that moment, even one of a new frame, the write decides for that byte (section 4.17).
 - Bits `NACK`, `PEC`, `LAST` and field `CNT` are commands for the held byte and the bytes after it, up to the next S/Sr/P or the next hold. They read as 0.
 
 #### 5.2.30 `SMB_CTRL` — SMBus Control Register (offset `0x090`)
@@ -3924,7 +3967,7 @@ while (!(RD(0x004) & STATUS_TRX_EMPTY)) {
         break;
     case 2: /* end of frame */
         if (d == 0 && own) process_frame(addr, buf, idx);   // STOP
-        else               discard_frame();  // 0x01: SCL_TOUT, 0x02: no STOP (4.5.9)
+        else               discard_frame();  // bit 7: lost byte (4.5.2); 0x01: SCL_TOUT, 0x02: no STOP (4.5.9)
         idx = 0; own = 0; break;
     }
 }
@@ -4011,17 +4054,17 @@ When `irq_*` goes to 1, software performs:
 | `BUSCLR_DONE` | `0x0000_0080` | Read `CSTAT.BC_FAIL` (`0x038`), then W1C the bit | |
 | `TX_REQ` | `0x0000_0400` | Drain TRX (`0x028`) to get the address/pointer → write data to `TTXDATA` (`0x024`) | Set only once when the stretch starts; if SW performs the W1C without loading TTX, the target keeps stretching and there is **no** new `TX_REQ` |
 | `TADDR` | `0x0000_0800` | Read `TSTAT` (`0x03C`) if needed; drain TRX | |
-| `TSTOP` | `0x0000_1000` | Drain TRX up to the end entry; process the frame if `DATA = 0x00`, otherwise discard it | |
+| `TSTOP` | `0x0000_1000` | Drain TRX up to the end entry; process the frame if `DATA = 0x00`, otherwise discard it | Bit 7 = 1: the frame has lost a byte (4.5.2) |
 | `TTX_DONE` | `0x0000_2000` | Read `TXFER` (`0x0DC`), advance the pointer. With `TTX_ACLR = 0`: `CTRL.TTX_FLUSH` if `TTX_LVL` ≠ 0 | Process before `TX_REQ` |
 | `GC_SWRST` | `0x0000_4000` | Perform the reset action at application level (if any) | The IP does not reset itself |
 | `HS_DET` | `0x0000_8000` | Information; usually not enabled | |
-| `TRX_OVF` | `0x0001_0000` | Log it; consider a lower `TRX_THR` or `NOSTRETCH` = 0 | |
+| `TRX_OVF` | `0x0001_0000` | Log it; consider a lower `TRX_THR` or `NOSTRETCH` = 0 | The frame that lost a byte: its end entry has bit 7 = 1 (4.5.2) |
 | `TTX_UNF` | `0x0002_0000` | Log it; load TTX earlier | |
-| `SCL_TOUT` | `0x0004_0000` | Read + W1C `CSTAT`; drain TRX up to end entry `0x01`; recover according to 6.13 | There is no `TSTOP` with it |
+| `SCL_TOUT` | `0x0004_0000` | Read + W1C `CSTAT`; drain TRX up to the end entry (`DATA` = `0x01` or `0x81`); recover according to 6.13 | There is no `TSTOP` with it |
 | `BUS_ERR` | `0x0008_0000` | Read + W1C `CSTAT`; recover according to 6.13 | |
 | `FIFO_ERR` | `0x0010_0000` | Software error (write to a full FIFO/read of an empty FIFO) | |
 | `DMA_DONE` | `0x0020_0000` | Read `DMA_STAT` (`0x07C`) and `DMA1_STAT` (`0x0C8`), W1C `DONE`/`DENY`/`END` with the value just read; finish processing the buffer of the selected FIFO (`DMA_CTRL.SEL`) | The channel has cleared `DMA_CTRL.EN` by itself |
-| `TACK_REQ` | `0x0040_0000` | Read `TACK` (`0x08C`), write the decision to `TACK` (6.20) | SCL is held until `TACK` is written |
+| `TACK_REQ` | `0x0040_0000` | Read `TACK` (`0x08C`), write the decision to `TACK` (6.20) | SCL is held until `TACK` is written. A write after a timeout is dropped (4.17) |
 | `TARB_LOST` | `0x0080_0000` | Load TTX again if there is still something to answer; HW has flushed TTX if it was sending data from TTX | Normal with Zone Read |
 | `PEC_ERR` | `0x0100_0000` | Read `PEC_STAT` (`0x0A0`); discard the data of the packet | Which role: `PEC_STAT.SRC` |
 | `ARA_DONE` | `0x0400_0000` | Prepare to answer the status query of the controller | `SMB_ALERT.REQ` has returned to 0 |
@@ -4182,7 +4225,7 @@ The controller writes to target `0x50`, which does not exist. HW sets `NACK` (bi
 | `CMPL` + `CSTAT.BUS_TOUT` | The bus was busy for longer than `RECOV.BFT`; nothing was sent; CMD flush | Read `BUSMON`. SDA low: bus clear. SCL low: a device is holding the clock and a bus clear does not help; wait, or reset that device. Both lines high or changing: another controller is using the bus, try again later |
 | `SDA_TOUT`, or SDA stuck low (`SDA_F = 0`, `SCL_F = 1`, bus busy for a long time) | — | Bus clear (6.14) |
 | `TSTOP` with end entry `0x02` | The external controller left without a STOP; the target is idle | Discard the frame |
-| `SCL_TOUT` while the target is addressed | The target returns to idle; TRX has an end entry `DATA = 0x01`; no `TSTOP` (4.5.9) | Drain TRX, discard the frame. DMA with `SEL = TRX`, `PFC = 1` ends normally (`DMA_DONE`); examine the last word of the buffer |
+| `SCL_TOUT` while the target is addressed | The target returns to idle; TRX has an end entry `DATA` = `0x01` or `0x81`; no `TSTOP` (4.5.9) | Drain TRX, discard the frame. DMA with `SEL = TRX`, `PFC = 1` ends normally (`DMA_DONE`); examine the last word of the buffer |
 | DMA transfer aborted | `SEL = CMD`: `DMA_CTRL.EN = 0`; a request waiting for `ack` (if any) is kept. `SEL = CRX`: `EN` unchanged, the channel can wait for data that never arrives | Stop the DMAC channel; cancel the pending request (DMAC `DENY`, or `WR(0x074, 0x08)` = `CLR` for a DMAC without `DENY`); `DMA_CTRL.EN = 0`; wait for `DMA_STAT.BUSY = 0`; `CTRL.CMD_FLUSH` (drops commands the DMAC may have written after the abort); flush CRX if needed; configure again |
 | IP in an unknown state | — | `CTRL.SWRST`, initialize again from 6.2 step 9 |
 
@@ -4381,6 +4424,8 @@ if (t & (1u << 31)) {                        /* HOLD */
 | 4 | `TSTOP` | Drain TRX; execute the command if there is no `PEC_ERR` and the end entry has `DATA = 0x00`, `PEC = 1` |
 
 With N = 0 and PEC, `TACK = 0x0002`: the next byte is the PEC.
+
+The code reads `TACK`, decides and writes in one go, so the decision is always based on the byte that is held. If the command table lookup is moved out of the ISR, check again before the write according to 4.17.
 
 PMBus requires commands to be executed at the STOP (Group Command), so step 4 applies to every write command.
 
@@ -4633,7 +4678,7 @@ Example: `I2C_CLK` = 100 MHz, `SYNC_STAGES` = 2, f_SCL = 5 MHz. Values for other
 
 **The controller writes 2 bytes `0x12`, `0x34` to address `0x50`:** `CMD = 0x001A0`, `0x00012`, `0x00234` → `CMPL`. `CMPL` does not tell whether the target has received them.
 
-**The target receives:** as in 6.10, with two differences: there is no option to answer NACK, and after `TRX_OVF` the whole current frame is discarded.
+**The target receives:** as in 6.10, with one difference: there is no option to answer NACK, so a byte is lost when TRX has no space. A frame that has lost a byte has an end entry with bit 7 = 1 (4.27.3). The code in 6.10 already discards exactly that frame, because it processes only frames with `DATA = 0x00`; the other frames in TRX are still processed. `TRX_OVF` only needs to be logged.
 
 **Leaving UFm:** wait for `CTRL_ACTIVE = 0`, `CTRL_WAIT = 0` and `CMD_EMPTY = 1`, write `CTRL.EN = 0`, clear `UFMCFG`, load `FILTER` and `TIM_*` again.
 
@@ -4708,6 +4753,8 @@ Unless stated otherwise, cycles are `I2C_CLK` cycles, counted from the cycle of 
 | R40 | The IP generates a START only when `BUS_BUSY = 0`, tBUF has elapsed, and SCL and SDA are both high in that very cycle. SCL low without a START makes `BUS_BUSY = 1` (4.3.3) |
 | R41 | After `CTRL.CMD_FLUSH` has been applied, no START is generated from a command written before that flush; `STATUS.CTRL_WAIT = 1` from the moment a START command leaves the CMD FIFO until the START is on the bus, the command is dropped by `CMD_FLUSH`, or the cause `BUS_TOUT` or `USER_ABORT` is in `CSTAT` (4.4.3). While a START command is unfinished, two consecutive reads of `STATUS` do not both show `CMD_EMPTY = 1`, `CTRL_WAIT = 0` and `CTRL_ACTIVE = 0` |
 | R42 | A START, Sr or STOP generated by the IP ends within a limited time while SCL is high, even if SDA is stuck at either level (4.4.3) |
+| R43 | A write to `TACK` takes effect only if the target holds a byte without a decision when the write is applied, and it decides only from that byte on. Otherwise it is dropped and changes no state (4.17) |
+| R44 | An end entry has `DATA[7] = 1` if, and only if, `TRX_OVF` occurred in this very transaction; its `PEC` bit is then 0 (4.5.2) |
 
 ### 7.4 Integration and timing constraints
 
@@ -5165,11 +5212,13 @@ The VIP `i2c_lastest` (outside this directory tree) can check the following item
 | Read address ACKed and no byte read yet (4.4.5, 4.4.9) | — | The target sends a first byte with MSB = 0 (for example `0x25`) and with MSB = 1. After `0x175`: a START command; CMD empty, then `ABORT`, `CTRL_EN → 0`, or `SCL_TOUT` with `TOUT_STOP = 1`; `ABORT` during the address byte itself. Result: `CMD_ERR`, `USER_ABORT` or `SCL_TOUT` respectively, then `CMPL`, bus free, no `ARB_LOST`, CRX empty, `CXFER.BYTES = 0`. Read address NACKed with `NAKOK = 1`, then START: legal Sr |
 | TTX flush on `TARB_LOST`, `TEXT_TOUT` (4.5.5) | — | `TTX_ACLR` = 0 and 1. Target receiving and holding SCL, TTX with data loaded in advance, then `TEXT_TOUT`: TTX unchanged. Target holding SCL to wait for TTX data, then `TEXT_TOUT`; arbitration lost while sending from TTX: TTX empty. Arbitration lost in the Device ID, ARA, Get UDID: TTX unchanged, `TARB_LOST` only with the Device ID |
 | States across an Sr and at the end of a transaction (4.19.3) | `I2C_A10_SEQ` | After `TADDR10` has been selected: Sr + 7-bit address, then Sr + `11110 A9 A8 1` is NACKed; the same after a STOP, bus free, `SCL_TOUT`, `EN = 0`, `SWRST`. In one transaction with another address: `TAG = 11`, end entry, PEC result, `0xF9` and `0xC3` after an Sr are still correct |
+| Late `TACK` (4.17) | — | Write `TACK` after `TEXT_TOUT` and `SCL_TOUT`: in the very cycle of the timeout, before the STOP, after the STOP, during the address byte and the data byte of a new frame, just as the new byte starts to be held, and while the new byte is held; write twice for one byte. With `NACK`, `CNT`, `PEC`, `LAST` non-zero. Every clock ratio; check R43 |
+| Frame that lost a byte (4.5.2) | — | Several frames in TRX of which only some lost a byte, in UFm and with `NOSTRETCH = 1`, every FIFO depth: the first address byte, an address after an Sr, each data byte; `AACK` = 0 and 1. A byte waiting for space dropped by `SCL_TOUT` (`0x81`) and `TEXT_TOUT` (`0x80`). Correct PEC on the bus while TRX lacks a byte: `PEC = 0`. A byte NACKed through `TNACK`: bit 7 = 0; check R44 |
 | `CXFER` when `EN` becomes 0 during a transfer (4.4.9) | — | The value does not change, also after the next event, with `ASYNC_CLK` = 0 and 1 |
 | Delay of the SCL pull by the target (4.5.4) | — | Measured at the pad: `scl_oe_o` rises `LAT + 2` cycles after the falling edge of pulse 9, and of pulse 8 with `ACKCTL = 1`; check R1, R10 |
 | Sequences 6.26, 6.27 while the configuration lock is closed (12.9) | — | Sleep, wake-up, loss and return of `I2C_CLK` with `CFG_LOCK = 1`: no unintended `LOCK_ERR` |
 | UFm, controller role (4.27.2) | — | `UFM_EN = 1` with each kind of write command, `CNT`, `BLK`, PEC, START byte, 10-bit; read address for E10; `BUSCLR` and `SMBRST` clear themselves. SDA pulled low in the 9th bit: no `NACK`. Measure the timing according to the table in 4.27.4; check R38 |
-| UFm, target role (4.27.3) | — | TRX full at each position of a frame: `TRX_OVF`, end entry, the next frame is received correctly; a read address is ignored; the byte `0000_1xxx` does not switch to Hs-mode; the IP drives no line |
+| UFm, target role (4.27.3) | — | TRX full at each position of a frame: `TRX_OVF`, end entry with bit 7 = 1, the previous and the next frame have bit 7 = 0; a read address is ignored; the byte `0000_1xxx` does not switch to Hs-mode; the IP drives no line |
 | SMBALERT# pin (4.26) | `SMB_ALERT` | Two DUTs pull the line together, winning and losing arbitration in the ARA; withdrawal of `REQ`; line already low when `EN` is set; line that goes high and low quickly, all clock ratios; `PCLK` stopped, wake-up by `ALERT`; check R39 |
 | Clock gating, DFT | — | 9.6 and 10.6 |
 | Functional safety (chapter 12) | — | Builds with `SAFETY_LVL` = 0, 1, 2; the activities in 12.14; check R33–R37. SM14 and SM15 raise no false alarm with any PEC sequence, any value of `TIM_*`, stretching and several controllers; for SM14 also with a general call, a Hs controller code, `SCL_TOUT` at every bit of an address byte, and a bus clear with or without STOP, each followed by a read after Sr. `CLK_LOST` raises no false alarm when the write arrives while a FIFO is being flushed, with FIFOs of depth 32 and every clock ratio. Lockstep with `ASYNC_CLK` = 0 and 1. With `SAFETY_LVL = 0`, compare cycle by cycle with the configuration without the safety ports |
@@ -5242,6 +5291,8 @@ Column "Scenario" names the scenario in the first table of this chapter; "Yes" i
 | R40 | Limited wait for a free bus (4.4.3) | Yes |
 | R41 | Limited wait for a free bus (4.4.3) | Yes |
 | R42 | SDA stuck high (4.4.3) | Yes |
+| R43 | Late `TACK` (4.17) | Yes |
+| R44 | Frame that lost a byte (4.5.2) | Yes |
 
 ---
 

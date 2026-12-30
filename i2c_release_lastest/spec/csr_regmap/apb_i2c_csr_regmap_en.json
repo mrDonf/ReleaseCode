@@ -438,7 +438,7 @@
           "bits": "[16]",
           "access": "W1C",
           "reset": 0,
-          "description": "Target receive overflow. Set when `TCFG.NOSTRETCH` = 1 and the TRX FIFO lacks space; the target NACKs and discards the byte. Also set when an ACKed byte that waits for space in the TRX FIFO is dropped because of `SCL_TOUT` or `TEXT_TOUT`. Group `irq_err_o`."
+          "description": "Target receive overflow. Set when `TCFG.NOSTRETCH` = 1 and the TRX FIFO lacks space; the target NACKs and discards the byte. Also set when an ACKed byte that waits for space in the TRX FIFO is dropped because of `SCL_TOUT` or `TEXT_TOUT`. This flag does not tell which frame lost a byte: see bit 7 of `TRXDATA.DATA` in the end entry. Group `irq_err_o`."
         },
         {
           "name": "HS_DET",
@@ -1286,7 +1286,7 @@
           "bits": "[10]",
           "access": "RO",
           "reset": 0,
-          "description": "PEC result. Always 0 when `SMB_CTRL.SMBUS` = 0. Data entry: this byte is a PEC and it is correct. Entry with `TAG` = `0b11`: the previous packet to the target ended with a correct PEC; 0 when there was none. End entry: the last packet to the target ended with a correct PEC; 0 when `DATA` is not `0x00`. Entry with `TAG` = `0b01`: always 0."
+          "description": "PEC result. Always 0 when `SMB_CTRL.SMBUS` = 0. Data entry: this byte is a PEC and it is correct. Entry with `TAG` = `0b11`: the previous packet to the target ended with a correct PEC; 0 when there was none or when the transaction has already lost a byte. End entry: the last packet to the target ended with a correct PEC; 0 when `DATA` is not `0x00`. Entry with `TAG` = `0b01`: always 0."
         },
         {
           "name": "TAG",
@@ -1306,7 +1306,7 @@
           "bits": "[7:0]",
           "access": "RO",
           "reset": 0,
-          "description": "`TAG` = `0b00`: data byte. `TAG` = `0b01` or `0b11`: address byte `{A[6:0], R/W}`. `TAG` = `0b10`: `0x00` is a STOP; `0x01` means the target released the bus because of `SCL_TOUT` or an SMBus reset sent by the IP; `0x02` means the bus became free by `BUSIDLE.IDLE_VAL` without a STOP."
+          "description": "`TAG` = `0b00`: data byte. `TAG` = `0b01` or `0b11`: address byte `{A[6:0], R/W}`. `TAG` = `0b10`: `0x00` is a STOP; `0x01` means the target released the bus because of `SCL_TOUT` or an SMBus reset sent by the IP; `0x02` means the bus became free by `BUSIDLE.IDLE_VAL` without a STOP. Bit 7 is set in addition when the target has lost at least one byte of the frame: `0x80`, `0x81`, `0x82`."
         }
       ]
     },
@@ -2331,7 +2331,8 @@
       "offset": "0x08C",
       "purpose": "Lets software inspect the held byte and decide between ACK and NACK.",
       "usage_constraints": [
-        "A write takes effect only when `HOLD` = 1 and `PSTRB[0]` = 1. `HOLD` returns to 0 right after an accepted write. A byte lane whose strobe is 0 is taken as 0: a write with only `PSTRB[0]` = 1 gives `CNT` = 0. A write without `PSTRB[0]` is ignored. A soft reset releases SCL and returns `HOLD` to 0.",
+        "A write takes effect only when `HOLD` = 1 and `PSTRB[0]` = 1. `HOLD` is examined when the write is applied in the `I2C_CLK` domain, not when software reads it. `HOLD` returns to 0 right after an accepted write. A byte lane whose strobe is 0 is taken as 0: a write with only `PSTRB[0]` = 1 gives `CNT` = 0. A write without `PSTRB[0]` is ignored. A soft reset releases SCL and returns `HOLD` to 0.",
+        "A late write, when `HOLD` = 0 (for example after `TEXT_TOUT`), is dropped: no error, no event, no effect on later bytes. If the target holds another byte at that moment, even one of a new frame, the write decides for that byte.",
         "Bits `NACK`, `PEC`, `LAST` and field `CNT` are commands for the held byte and the bytes after it, up to the next S/Sr/P or the next hold. They read as 0."
       ],
       "fields": [
@@ -3356,7 +3357,7 @@
           "name": "MINOR",
           "bits": "[15:8]",
           "access": "RO",
-          "reset": "0x05",
+          "reset": "0x06",
           "description": "Minor version. Incremented at every update of the specification. Older drivers keep working as long as `MAJOR` does not change."
         },
         {

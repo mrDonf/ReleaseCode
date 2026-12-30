@@ -217,7 +217,7 @@
 <text x="777.0" y="397.8" font-family="Consolas, 'Courier New', monospace" font-size="9.5" text-anchor="middle" font-weight="normal" font-style="normal" fill="#000">trx_sel</text>
 <path d="M746.0,277.0 L754.5,277.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
 <path d="M760.0,277.0 L753.5,274.3 L753.5,279.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
-<text x="743.0" y="280.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">{pec_res, 10, 0/1/2}</text>
+<text x="743.0" y="280.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">end_wdata (8.9)</text>
 <path d="M746.0,307.0 L754.5,307.0" fill="none" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>
 <path d="M760.0,307.0 L753.5,304.3 L753.5,309.7 Z" fill="#000" stroke="#000" stroke-width="1"/>
 <text x="743.0" y="310.1" font-family="Consolas, 'Courier New', monospace" font-size="9" text-anchor="end" font-weight="normal" font-style="normal" fill="#000">{pec_res, r_is_sr, 1, q}</text>

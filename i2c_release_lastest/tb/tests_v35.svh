@@ -142,8 +142,9 @@ task automatic t_ttx_flush(); /*verilator no_inline_task*/
       rd_bits(A_INTR_STAT, I_TEXT_TOUT | I_TRX_OVF | I_TSTOP, I_TEXT_TOUT | I_TRX_OVF | I_TSTOP, {nm, ": TEXT_TOUT while receiving"});
       ttx_lvl(2, {nm, ": TEXT_TOUT while receiving keeps TTX"});
       trx_drain();
-      et_add(TG_START | 32'h74); for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'h20 + i); et_add(TG_END);
-      check_trx({nm, ": frame cut by TEXT_TOUT"});
+      et_add(TG_START | 32'h74); for (int i = 0; i < TFIFO_DEPTH - 2; i++) et_add(32'h20 + i);
+      et_add(TG_END | 32'h80);                    // the byte that waited for space is lost (4.5.2, R44)
+      check_trx({nm, ": frame cut by TEXT_TOUT, end entry with bit 7 = 1"});
       clr_ev();
       // ---- only the stretching of the IP counts, not SCL held by another device ----
       ext.start(); xw(8'h74, 0, "address W"); hold_scl = 1; #4000 hold_scl = 0; xw(8'h31, 0, "data"); ext.stop();

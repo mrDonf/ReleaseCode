@@ -2,7 +2,7 @@
 
 | Item | Value |
 |---|---|
-| Document version | 3.5 |
+| Document version | 3.6 |
 | IP | `apb_i2c` |
 | Date | 2026-12-28 |
 
@@ -89,7 +89,7 @@ Package `apb_i2c_pkg`: struct `i2c_timing_t`, CMD / CSTAT / INTR bit positions, 
 | `TFIFO_DEPTH` | `FIFO_DEPTH` | 4, 8, 16, 32 | Depth of the TTX FIFO and the TRX FIFO |
 | `APB_AW` | 12 | 12 | Width of `PADDR` |
 | `DEVID_RST` | `24'h000000` | 24 bits | Reset value of `DEVID` |
-| `VERSION` | `32'h0003_0500` | 32 bits | Value of register `VERSION` |
+| `VERSION` | `32'h0003_0600` | 32 bits | Value of register `VERSION` |
 | `UDID_RST` | `128'h0` | 128 bits | Reset value of `UDID3`–`UDID0` |
 | `SMBUS_EN` | 1 | 0, 1 | 0: removes `u_pec`, `u_smb`, `u_alert_filt` and the two SMBALERT# flops of `u_wake` (10.5) |
 | `ARP_EN` | 1 | 0, 1 | 0: removes ARP (10.5). 1 is legal only with `SMBUS_EN = 1` |
@@ -160,7 +160,7 @@ Elaboration checks (`$fatal`): `ARP_EN & ~SMBUS_EN`; `FIFO_DEPTH` or `TFIFO_DEPT
 | **FIFO flush** | CMD: `sw_flush_cmd \| swrst \| ctrl_cmd_flush`; TTX: `sw_flush_ttx \| swrst \| tgt_ttx_flush`; CRX/TRX: `sw_flush_x \| swrst` | TTX is flushed by the target when it loses arbitration or exceeds tLOW:TEXT while answering a read with data from TTX (8.15), or according to `TTX_ACLR` (8.16) |
 | **Timeout to the target** | `tgt_scl_tout = scl_tout \| rstlow_done`, connected to the port `scl_tout` of `u_tgt` | `u_bus_mon` masks `scl_tout` in `C_RST`, so the target of the IP itself must be returned to idle by `rstlow_done`, like every other device on the bus. `INTR_STAT.SCL_TOUT` and `u_ctrl` still use only `scl_tout` |
 | **CMD FIFO discard** | `discard = ctrl_cmd_lock` | The FIFO looks empty and drops every new entry by itself (6.1, 14.4). For the other FIFOs it is tied to 0 |
-| **FIFO mark** | CRX: `wmark = crx_wdata[8]` (LAST); TRX: `wmark = (trx_wdata[9:8] == TAG_STOP)` | Serves DMA LAST. Every end entry (`DATA` = 0, 1, 2) has a mark |
+| **FIFO mark** | CRX: `wmark = crx_wdata[8]` (LAST); TRX: `wmark = (trx_wdata[9:8] == TAG_STOP)` | Serves DMA LAST. Every end entry has a mark, whatever its `DATA` |
 | **Threshold comparison** `lvl_irq[3:0]` | `[0] cmd_lvl <= clamp(thr_cmd)`; `[1] crx_lvl > clamp(thr_crx)`; `[2] trx_lvl > clamp(thr_trx)`; `[3] ttx_lvl <= clamp(thr_ttx)` | `DEPTH` is the depth of that FIFO (6). CMD, CRX, TTX: `clamp(v) = min(v, DEPTH-1)`. TRX: `min(v, DEPTH-2)`, because TRX holds at most `DEPTH-1` entries before there is an end entry. The threshold is configuration, not a time counter, so magnitude comparison is allowed |
 | **Mux spike length** | `spklen = hs_active ? spklen_hs : spklen_fs` | |
 | **Timing multiplexer of the target** | `t_hddat`, `t_sudat` according to `hs_active` | The controller has its own multiplexer |
@@ -1324,7 +1324,8 @@ shift_en = run & scl_rise & (st_addr | st_rx | st_tx | st_txack)
 | | `r_active` | 1 | 0 | set `ad_ack`; clear `txn_clr\|act_clr` |
 | | `r_devid_armed` | 1 | 0 | set `r_deva_ack`; clear `txn_clr\|(a_end & ~hit_devid_rd)` |
 | | `r_first_data` | 1 | 0 | set `ad_ack`; clear `r_data` |
-| | `r_pec_res` | 1 | 0 | `txn_clr` → 0; `pkt_end` → `smbus_on & crc_zero` (8.9) |
+| | `r_pec_res` | 1 | 0 | `txn_clr` → 0; `pkt_end` → `smbus_on & crc_zero & ~r_frm_ovf` (8.9) |
+| | `r_frm_ovf` | 1 | 0 | `txn_clr` → 0; `trx_lost` → 1; `txn_clr` has priority (8.9) |
 | `p_ext` | `r_a10_sel, r_hold_a10, r_drop, r_ackcnt, r_pec_exp, r_last, r_nak_rest, r_ack_go, r_tx_last, r_qk_first, r_ff, r_qk_cand` | 19 | 0 | 8.11–8.15 |
 | | `r_hold_pec` | 1 | 0 | loads `r_pok` on `r_data`: PEC bit of the waiting entry |
 | `p_cfg` (latched at every S/Sr) | `r_cfg_en, r_cfg_addr0[6:0], r_cfg_addr0_en, r_cfg_addr1[6:0], r_cfg_addr1_en, r_cfg_gc_en, r_cfg_devid_en`; `r_cfg_ackctl, r_cfg_ackcnt[7:0]` | 28 | 0 | ← CSR configuration on `g_start` |
@@ -1378,8 +1379,10 @@ tout_entry = en & scl_tout & r_addressed              // the bus is released bec
 idle_entry = g_idle & r_addressed                     // bus free through IDLE_VAL, without a STOP
 end_entry  = stop_entry | tout_entry | idle_entry     // the three terms exclude each other
 pkt_end    = r_active & ~st_addr & (g_stop | (g_start & ~new_txn))            // end of a packet sent to the IP
-pec_res_n  = pkt_end ? (smbus_on & crc_zero) : r_pec_res
-end_wdata  = {stop_entry & pec_res_n, TAG_STOP, 6'b0, idle_entry, tout_entry}     // DATA = 0, 1, 2
+pec_res_n  = pkt_end ? (smbus_on & crc_zero & ~r_frm_ovf) : r_pec_res
+trx_lost   = ad_ovf | ad_drop | r_ovf | ((tg_tout | en & scl_tout) & r_hold_valid)     // a byte sent to the target is lost
+frm_ovf_n  = r_frm_ovf | trx_lost
+end_wdata  = {stop_entry & pec_res_n & ~frm_ovf_n, TAG_STOP, frm_ovf_n, 5'b0, idle_entry, tout_entry}
 trx_push   = (end_entry & trx_free1) | ((ad_ack | r_data) & trx_free2) | h_push
 trx_wdata  = end_entry ? end_wdata : ad_ack ? addr_entry : r_data ? data_entry : held_entry
 ttx_flush  = (tarb & mode_tx & ~r_ff) | (tg_tout & mode_tx) | aclr_flush                    // aclr_flush: 8.16; ASYNC_CLK = 0: also | rq_done
@@ -1399,17 +1402,17 @@ tstat      = {r_slot, r_a10, r_devid_armed, r_addr1_hit, r_gc, r_rw, r_match_add
 | `ev_tstop` | `stop_entry \| idle_entry` |
 | `ev_ttx_done` | `txack_fall & ~tx_more & M_TX & ~r_drop` (the NACK of the controller ends the transmission) |
 | `ev_gc_swrst` | `r_data & r_gc & r_first_data & r_byte == 0x06` |
-| `ev_trx_ovf` | `(end_entry & ~trx_free1) \| ad_ovf \| ad_drop \| r_ovf \| ((tg_tout \| en & scl_tout) & r_hold_valid)` |
+| `ev_trx_ovf` | `(end_entry & ~trx_free1) \| trx_lost` |
 | `ev_ttx_unf` | `l_unf`, or the `0xFF` byte of `QUICK_RD` has been read completely (8.14) |
 | `ev_tack_req`, `ev_tarb`, `ev_quick`, `ev_pec_err` | `r_ackw`; 8.15; 8.15; `r_pbad` |
 
 **End entry**. Every frame that has written an address entry has exactly one end entry, unless software disables the IP, performs a soft reset or flushes TRX in the middle:
 
-| The frame ends because of | `DATA` | Written when | `TSTOP` |
+| The frame ends because of | `DATA[1:0]` | Written when | `TSTOP` |
 |---|---|---|---|
-| STOP | `0x00` | immediately | yes |
-| `scl_tout` | `0x01` | at once, in the same cycle as `SCL_TOUT`, or as `rstlow_done` of an SMBus reset by the IP itself | no |
-| Bus free through `IDLE_VAL`, no STOP | `0x02` | at once, in the same cycle as `idle_end` | yes |
+| STOP | `2'b00` | immediately | yes |
+| `scl_tout` | `2'b01` | at once, in the same cycle as `SCL_TOUT`, or as `rstlow_done` of an SMBus reset by the IP itself | no |
+| Bus free through `IDLE_VAL`, no STOP | `2'b10` | at once, in the same cycle as `idle_end` | yes |
 
 - Entry `0x02` is written as soon as `bus_busy` returns to 0, without waiting for the next START: if the external controller never came back, software and the DMA channel would wait forever, and `TGT_ACTIVE` would be stuck at 1. In return, a controller that keeps SCL high for longer than `IDLE_VAL` within a transaction is treated as gone. `IDLE_VAL` must be longer than the longest SCL-high phase on the bus.
 - After `g_idle`, the target is in `T_IDLE` and ignores every SCL edge until the next START, so the rest of a transaction that was cut is not ACKed.
@@ -1420,11 +1423,21 @@ tstat      = {r_slot, r_a10, r_devid_armed, r_addr1_hit, r_gc, r_rw, r_match_add
 - A held entry (`r_hold_valid`) is dropped on `scl_tout`, as on `tg_tout`; the event `TRX_OVF` reports this.
 - All three types have `wmark = 1`, so a DMA channel with `PFC = 1` ends exactly one frame in every case.
 
+**A frame that has lost a byte: `DATA[7]`**. The event `TRX_OVF` is common to the whole FIFO: when TRX holds several frames, it does not tell which frame lacks a byte. The end entry therefore carries `frm_ovf_n` in bit 7, and `DATA` has the additional values `0x80`, `0x81`, `0x82`.
+
+- The rule is the same in every mode: bit 7 is 1 if, and only if, `trx_lost` occurred in this very transaction. In UFm the causes are `ad_ovf` and `r_ovf`; in the bidirectional modes there are also `ad_drop` and a held entry dropped by a timeout. A byte NACKed on purpose by software (`TNACK`, `TACK`, `LAST`, wrong PEC) is not a lost byte.
+- `r_frm_ovf` has the scope of the transaction, like `r_addressed`: it is kept across an Sr, because each transaction has only one end entry.
+- `trx_lost` does not need `r_addressed`. If an address is dropped (`ad_ovf`) and another address is then accepted after an Sr in the same transaction, the frame also carries bit 7 = 1.
+- `frm_ovf_n` is used instead of `r_frm_ovf` because `scl_tout` drops the held entry and writes the end entry in the same cycle. `DATA` is then `0x81`.
+- When `TEXT_TOUT` drops the held entry, the frame ends later, at the STOP, with `DATA = 0x80`.
+- A transaction with no address entry in TRX (`r_addressed = 0`) has no end entry. The whole frame is lost, and only `TRX_OVF` reports it.
+- **The PEC bit must be 0 when a byte is lost.** `r_crc` is computed on the bus, not on the bytes that entered the FIFO. A packet with a correct PEC still gives `crc_zero = 1` when TRX lacks a byte; without the gate, software would execute a command with missing data. `~r_frm_ovf` in `pec_res_n` also gates the PEC bit of an entry with `TAG = 11`.
+
 **PEC result of each packet**. `crc_zero` is meaningful only at the end of a packet. In a Group Command, `r_crc` continues through the packets sent to other devices, so the value at the STOP belongs to the last packet on the bus, not to the packet sent to the IP.
 
 - `r_active` is 1 from the time the IP is addressed until another address byte ends that is not the address of this target: the address of another device, ARA, ARP, Device ID, a 10-bit header, or an address dropped for lack of space (`ad_drop`) (`act_clr`, 8.5). `pkt_end` therefore occurs only at the Sr or STOP right after the packet of the IP. The term `~st_addr` excludes the case of an Sr followed by a STOP with no address byte in between.
-- The PEC bit of an entry with `TAG = 11` is `r_pec_res`: the result of the previous packet sent to the IP in the same transaction, 0 if there is none. With `TAG = 01`, `r_pec_res` is always 0 because `new_txn` has cleared it.
-- Entries `0x01` and `0x02` have a PEC bit of 0.
+- The PEC bit of an entry with `TAG = 11` is `r_pec_res`: the result of the previous packet sent to the IP in the same transaction, 0 if there is none or if the transaction has already lost a byte. With `TAG = 01`, `r_pec_res` is always 0 because `new_txn` has cleared it.
+- An end entry whose `DATA` is not 0 has a PEC bit of 0.
 
 ### 8.10 Device ID flow
 
@@ -1452,7 +1465,7 @@ hit_a10r  = a10_hdr &  r_byte[0] & r_a10_sel & ~ufm
 - The `hit_*` signals exclude each other: `0xF8`, `0xF9`, `0xF0`–`0xF7` are in the `rsvd_addr` range, so they never match a slot.
 - `r_deva_ack` uses `hit_slot` (all four slots).
 - UFm has no read direction: with the term `ufm & r_byte[0]` no read address matches, and the target goes to `T_WAIT`. `hit_ara`, `hit_arp*`, `hit_devid_*` are already 0 because of the masks of chapter 3; the general call is a write address, so it still matches.
-- In UFm `nostretch = 1`, so `room = trx_free2`. If TRX has no space, an address byte gives `ad_ovf` and a data byte `r_ovf`: the byte is lost, `TRX_OVF`, `T_WAIT`. The last free entry is reserved for the end entry, as in every mode.
+- In UFm `nostretch = 1`, so `room = trx_free2`. If TRX has no space, an address byte gives `ad_ovf` and a data byte `r_ovf`: the byte is lost, `TRX_OVF`, `T_WAIT`, and the end entry of the frame carries `DATA[7] = 1` (8.9). The last free entry is reserved for the end entry, as in every mode.
 
 **Address acceptance.** The three sources share one path and create the strobes `ad_*`:
 
@@ -1547,6 +1560,20 @@ free  = ~ctl | (r_ackcnt != 0)               // may be ACKed automatically
 - `ackw = st_ackw & ~r_ack_go` is the source of `TACK.HOLD` (with `ASYNC_CLK = 1` through `r_tack_hold`, 14.7); `TACK.DATA = r_byte`. `r_byte` does not change in `T_ACKW`.
 - In all other equations of 8.5–8.9 (`r_first_data`, `ev_gc_swrst`, `trx_push`, `r_hold_valid`), `r_data` means `r_data | tk_ack`.
 
+**Late `TACK`.** The condition `run & st_ackw & ~r_ack_go` is examined in the very `clk_i` cycle in which the pulse `tack_wr` appears, not when software reads or writes on the APB:
+
+| State in the cycle with `tack_wr` | Result |
+|---|---|
+| No byte is held: a timeout has occurred, waiting for S/Sr/P, receiving a byte, idle | The write is dropped. No flop of the target changes, no event, no `PSLVERR` |
+| Same cycle as `tg_tout` or `scl_tout` | The timeout has priority (`run = 0`); the write is dropped |
+| `r_ack_go = 1`: the held byte already has a decision | The write is dropped |
+| Same cycle as `r_ackw` (the byte has just been received) | The write is dropped, because `st_ackw` becomes 1 one cycle later |
+| A byte is held and has no decision yet, even a byte of a new frame | The write is accepted and applied to the byte that is held **now** |
+
+- The write is not stored for a later hold. `tk_ack` and `tk_nak` are the only sources that take the value of `TACK` into `r_ackcnt`, `r_pec_exp`, `r_last` and `r_state`.
+- Hardware does not know which byte the write was meant for. The last row of the table is the only case in which a late decision takes effect; software avoids it by checking `HOLD` and the timeout flags again right before the write.
+- After a timeout, the next hold needs at least one address byte and one data byte on the bus, that is 18 SCL cycles.
+
 ### 8.14 Loading the transmit byte
 
 `do_load = (rxack_fall & (mode_tx | mode_devt | mode_sptx)) | tx_more`. The branches exclude each other:
@@ -1587,7 +1614,7 @@ tg_tout = ~g_rel & text_tout & ~ctrl_owner & (st_hold | st_ackw)      // → T_W
 
 | | `tarb` | `tg_tout` |
 |---|---|---|
-| Event | `TARB_LOST` when `(mode_tx \| mode_devt) & ~r_ff` | `TEXT_TOUT` (from `u_smb`); `TRX_OVF` if `r_hold_valid = 1`, because the waiting entry is dropped |
+| Event | `TARB_LOST` when `(mode_tx \| mode_devt) & ~r_ff` | `TEXT_TOUT` (from `u_smb`); `TRX_OVF` if `r_hold_valid = 1`, because the waiting entry is dropped; the end entry of the frame carries `DATA[7] = 1` (8.9) |
 | `ttx_flush` | when `mode_tx & ~r_ff` | when `mode_tx` |
 | Report to `u_smb` | `sp_lost` when `mode_sptx` | — |
 | Flags | `r_want`, `r_hold_valid`, `r_tx_loaded`, `r_ack_go` become 0 | as on the left |
@@ -1892,7 +1919,7 @@ This table gives the offset, access type, fields, reset value and class of every
 | 0x0E0 | `UFMCFG` | RW | `[0]UFM_EN` | 0 | X1, locked by EN |
 | 0x0E4 | `SMB_APIN` | RW/W1C/RO | `[0]ALERT` `[1]LINE` `[8]IE` | 0 | P; `LINE`: level, X4 |
 | 0x0F8 | `PARAM` | RO | `[7:0]FIFO_DEPTH` `[8]HS_SUP` `[9]DEVID_SUP` `[10]DMA_SUP` `[11]DMA_END_SUP` `[12]UFM_SUP` `[13]SMBUS_SUP` `[14]ARP_SUP` `[15]ASYNC_SUP` `[16]DMA2_SUP` `[18:17]SAFETY_LVL` `[19]SYNC3` `[21:20]CG_MODE` `[31:24]TFIFO_DEPTH` | FIFO_DEPTH=`FIFO_DEPTH`, HS_SUP=1, DEVID_SUP=1, DMA_SUP=1, DMA_END_SUP=1, UFM_SUP=1, SMBUS_SUP=1, ARP_SUP=1, ASYNC_SUP=1, DMA2_SUP=1, CG_MODE=1, TFIFO_DEPTH=`TFIFO_DEPTH` | constant |
-| 0x0FC | `VERSION` | RO | `[7:0]PATCH` `[15:8]MINOR` `[31:16]MAJOR` | PATCH=0x00, MINOR=0x05, MAJOR=0x0003 | constant |
+| 0x0FC | `VERSION` | RO | `[7:0]PATCH` `[15:8]MINOR` `[31:16]MAJOR` | PATCH=0x00, MINOR=0x06, MAJOR=0x0003 | constant |
 | 0x100 | `SF_CAP` | RO | `[1:0]LVL` `[4]LS` `[11:8]LS_DLY` | LVL=`SAFETY_LVL`; level 2: LS=1, LS_DLY=2 | constant |
 | 0x104 | `SF_KEY` | WO/RO | `[0]OPEN` `[31:1]KEY` | 0 | P |
 | 0x108 | `SF_CTRL` | RW | `[0]APBCHK_EN` `[1]DMACHK_EN` `[2]BUS_EN` `[3]PAD_EN` `[4]WDG_EN` `[5]CLK_EN` `[8]CFG_LOCK` | 0 | X2 |
@@ -2130,7 +2157,7 @@ Minimum verification:
 | Controller receive | `byte_done` of the PEC byte | error if `~crc_zero` |
 | Target transmit | when the TX byte is loaded | `r_byte ← pec_byte` |
 | Target receive | `byte_end` of the PEC byte | ACK if `crc_nxt_zero` |
-| Target, end entry and entry `TAG = 11` | `pkt_end`: Sr or STOP right after the packet sent to the IP | `r_pec_res ← crc_zero` (8.9) |
+| Target, end entry and entry `TAG = 11` | `pkt_end`: Sr or STOP right after the packet sent to the IP | `r_pec_res ← crc_zero & ~r_frm_ovf` (8.9) |
 | ARP | `byte_end` in `A_PEC` | ACK if `crc_nxt_zero` |
 
 ---
@@ -2375,7 +2402,7 @@ Select `SYNC_STAGES` from the MTBF of one synchronizer:
 | 4 | `FILTER` | The filter also runs while `EN = 0`, so this value cannot be treated as static |
 | 5 | `TIMEOUT` | |
 | 6 | `DEVID` | |
-| 7 | `TACK` | Pulse `tack_wr`; effective only if `st_ackw & ~r_ack_go` when it is applied |
+| 7 | `TACK` | Pulse `tack_wr`; effective only if the target holds a byte without a decision when it is applied, otherwise dropped (8.13) |
 | 8 | `SMB_ALERT` | Only bit `REQ` |
 | 9 | `WAKE_CTRL` | |
 | 10 | `WAKE_STAT` | W1C |
@@ -3038,7 +3065,7 @@ Estimated from the register tables above, `FIFO_DEPTH = TFIFO_DEPTH = 16`, defau
 | Filter | 39 | three filters, 13 flops each |
 | `u_bus_mon` | 54 | including `r_core_en_d` (chapter 3) |
 | `u_ctrl` | 184 | FSM and flags ≈ 30; `r_cnt` 18; `r_wd_*` 36; `r_bft_*` 28; `r_byte` 8; byte sequencer 15; `r_bytes`, `r_blklen`, `r_cxfer` 48 |
-| `u_tgt` | 149 | FSM and flags ≈ 43; `r_cnt` 16; `r_byte`, `r_bit_cnt` 12; latched configuration 28; TSTAT 13; 8.16: 37 |
+| `u_tgt` | 150 | FSM and flags ≈ 44; `r_cnt` 16; `r_byte`, `r_bit_cnt` 12; latched configuration 28; TSTAT 13; 8.16: 37 |
 | `u_pec` | 43 | `r_smp`, `r_addr_ph`, three CRCs 24, `r_pec_stat` 17 |
 | `u_smb` | 70 | timers 50, ARP 19, `r_ara` |
 | `u_wake` | 8 | `r_wake` 5, `r_wakeup`, `r_alert_oe`, `r_alert_low` |
@@ -3163,6 +3190,8 @@ This table is for `SAFETY_LVL = 0`. Additions of level 1 (≈ 1100 flops) and le
 | A86 | `bc_early \|-> ~r_bc_round`; in round 2, a STOP is tried only after `byte_done`. With a transmitting target that is not broken, a bus clear with `BC_EARLY = 1` ends without `BC_FAIL`, from every bit and for every data value | `i2c_ctrl` |
 | A87 | `tx_cnt_inc \|->` the byte just completed was loaded by `h_load \| l_ttx` and is not the PEC. At `tx_ph_end`, `tx_bytes_n` equals the number of data bytes taken from TTX that have passed the ninth pulse. Cover: `l_unf` with `NOSTRETCH = 1`, `l_ff`, `h_ff`, PEC | `i2c_tgt` |
 | A88 | `CLKMON.STALL == (r_x_stall \| r_bg_dead)`; `lost_set \|=> x_stall`, unless the I2C part answers in that very cycle; `x_stall \|-> !(cmd_push \| ttx_push \| cfg_acc)`; `clk_i` running again leads to `!x_stall` | `i2c_clkmon`, `i2c_regs` |
+| A89 | `trx_push & (trx_wdata[9:8] == TAG_STOP) \|->` `trx_wdata[7]` is 1 if and only if `trx_lost` occurred between `new_txn` and this very cycle; `trx_wdata[7] \|-> ~trx_wdata[10]`; `trx_lost & ~txn_clr \|=> r_frm_ovf`; `new_txn \|=> ~r_frm_ovf`. Cover: `0x80`, `0x81`, `0x82`; two consecutive frames in TRX, one with and one without bit 7 | `i2c_tgt` |
+| A90 | `tack_wr & ~(run & st_ackw & ~r_ack_go) \|-> ~tk_ack & ~tk_nak`. Cover: `tack_wr` in the same cycle as `tg_tout`, `scl_tout`, `r_ackw`; in `T_WAIT`; during the hold of the next frame | `i2c_tgt` |
 
 ### 19.3 Proposed implementation order
 
@@ -3453,7 +3482,7 @@ Each group has one flop `r_sp`: `r_sp <= ^{nxt of all flops of the group}`, load
 | 3 | `i2c_ctrl` | `{r_bc_round, r_smbrst, r_bc_ret, r_cmd_lock, r_cmd_stop, r_cmd_nakok, r_rd_nack, r_dir_rd}` | 8 |
 | 4 | `i2c_ctrl` | `r_bit_idx` | 4 |
 | 5 | `i2c_tgt` | `{r_state, r_mode, r_hd_ok, r_tsel, r_devid_idx}` | 11 |
-| 6 | `i2c_tgt` | `{r_addressed, r_active, r_is_sr, r_addr_seen, r_first_data, r_pec_res, r_hold_pec, r_a10_sel, r_hold_a10, r_gc, r_rw, r_slot, r_addr1_hit}` | 14 |
+| 6 | `i2c_tgt` | `{r_addressed, r_active, r_is_sr, r_addr_seen, r_first_data, r_pec_res, r_frm_ovf, r_hold_pec, r_a10_sel, r_hold_a10, r_gc, r_rw, r_slot, r_addr1_hit}` | 15 |
 | 7 | `i2c_tgt` | `{r_want, r_drop, r_tx_loaded, r_tx_req_sent, r_tx_last, r_last, r_qk_first, r_qk_cand, r_ff, r_hold_valid, r_pec_exp, r_nak_rest, r_ack_go}` | 13 |
 | 8 | `i2c_tgt` | `{r_bit_cnt, r_ackcnt}` | 12 |
 | 9 | `i2c_bus_mon` | `{r_busy, r_tbuf_done, r_bit_valid, r_bit_cnt}` | 7 |
@@ -3481,7 +3510,7 @@ Not in any parity group:
 | `i2c_pec` | `r_crc`, `r_crc_new`, `r_smp`, `r_addr_ph` | 18 | SM14 |
 | `i2c_smb` | `r_text_cnt`, `r_text_hit`, `r_cext_cnt`, `r_cext_hit` | 50 | SM8 |
 
-- The two tables add up exactly to chapter 18: controller 92 + 92 = 184, target 124 + 25 = 149, bus monitor 14 + 40 = 54, PEC 25 + 18 = 43, SMBus 20 + 50 = 70, wake-up 8, DMA 23. The flops of `i2c_regs` are in 20.3, those of the FIFOs in 20.4, those of the handshakes in 20.5. `r_pp_en` belongs to the output stage (11.1) and is covered by SM6, like the two OE flops.
+- The two tables add up exactly to chapter 18: controller 92 + 92 = 184, target 125 + 25 = 150, bus monitor 14 + 40 = 54, PEC 25 + 18 = 43, SMBus 20 + 50 = 70, wake-up 8, DMA 23. The flops of `i2c_regs` are in 20.3, those of the FIFOs in 20.4, those of the handshakes in 20.5. `r_pp_en` belongs to the output stage (11.1) and is covered by SM6, like the two OE flops.
 - 21 parity groups. `INFO` names exactly the wrong group, and `ARG` of `SF_INJ` selects exactly that group, so the self-test can exercise **every** parity tree and not only every block. The flop names are those of the tables in chapters 3, 5, 7, 8, 9, 12, 13, 14, 15; every flop added later must go into one of the two tables.
 - Most groups contain flops with different enables, so the enable of `r_sp` is the OR of the enables of the group. `r_sp` is under the same ICG as the group; loading it in every cycle in which the ICG is open is also correct. `r_core_en_d` and `r_dma_d` are not under any ICG, but they change only in cycles in which `cg_bus` and `cg_dma` are open (15.2).
 - If a DMA channel or the SMBus block is removed by a parameter, its groups do not exist; the other numbers do not change.
@@ -3872,7 +3901,7 @@ This table answers the question "who sees a fault in this flop" for **every** fl
 | Controller | Bus-free wait counter | `r_bft_*` | 28 | 150 | SM8 | 90 % | 90 % | 99 % |
 | Controller | Byte path and SDA | `r_byte`, `r_sda_oe`, `r_sda_smp` | 10 | 250 | SM6 | 90 % | 90 % | 99 % |
 | Controller | Byte counters, CXFER | 17 | 56 | 150 | SM5 | 99 % | 0 % | 99 % |
-| Target | FSM, flags, bit counter | 5–8 | 50 | 950 | SM5, SM6, SM8 | 99 % | 60 % | 99 % |
+| Target | FSM, flags, bit counter | 5–8 | 51 | 950 | SM5, SM6, SM8 | 99 % | 60 % | 99 % |
 | Target | Hold and setup counter | – | 16 | 200 | SM6, SM8 (by consequence) | 60 % | 60 % | 99 % |
 | Target | Byte path and SDA | `r_byte`, `r_sda_oe` | 9 | 200 | SM6 | 90 % | 90 % | 99 % |
 | Target | Latched configuration, address match | 18 | 28 | 350 | SM5 | 99 % | 0 % | 99 % |
