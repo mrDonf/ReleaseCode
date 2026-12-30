@@ -64,7 +64,7 @@ module i2c_tgt
   logic [1:0]  r_devid_idx, devid_idx_nxt;
   logic r_hd_ok, r_tsel, r_want, r_sda_oe;
   logic r_hold_valid, r_tx_loaded, r_tx_req_sent, r_drop, r_pec_exp, r_last, r_nak_rest, r_ack_go, r_tx_last, r_qk_first, r_ff, r_qk_cand;
-  logic r_is_sr, r_addr_seen, r_addressed, r_active, r_devid_armed, r_first_data, r_pec_res, r_a10_sel, r_hold_a10, r_hold_pec;
+  logic r_is_sr, r_addr_seen, r_addressed, r_active, r_devid_armed, r_first_data, r_pec_res, r_frm_ovf, r_a10_sel, r_hold_a10, r_hold_pec;
   logic r_tx_ph, r_ttx_hide, r_tx_dat, r_rq_wait, r_rq_fly;
   typedef struct packed {
     logic en; logic [6:0] addr0; logic addr0_en; logic [6:0] addr1; logic addr1_en; logic gc_en, devid_en, ackctl; logic [7:0] ackcnt;
@@ -232,13 +232,17 @@ module i2c_tgt
   assign rq_fly     = r_rq_fly;
 
   // ==== end of a frame ====
-  logic stop_entry, tout_entry, idle_entry, end_entry, pkt_end, pec_res_n;
+  logic stop_entry, tout_entry, idle_entry, end_entry, pkt_end, pec_res_n, trx_lost, frm_ovf_n;
   assign stop_entry = g_stop & r_addressed;
   assign tout_entry = en & scl_tout & r_addressed;
   assign idle_entry = g_idle & r_addressed;
   assign end_entry  = stop_entry | tout_entry | idle_entry;
   assign pkt_end    = r_active & ~st_addr & (g_stop | (g_start & ~new_txn));
-  assign pec_res_n  = pkt_end ? (smbus_on & crc_zero) : r_pec_res;
+  // a byte sent to the target has not reached TRX: the end entry of this transaction has DATA[7] = 1 (4.5.2, R44).
+  // From then on the PEC result is 0, because the CRC covers the bus and not the entries of the FIFO (4.16.4)
+  assign trx_lost   = ad_ovf | ad_drop | r_ovf | ((tg_tout | (en & scl_tout)) & r_hold_valid);
+  assign frm_ovf_n  = r_frm_ovf | trx_lost;
+  assign pec_res_n  = (pkt_end ? (smbus_on & crc_zero) : r_pec_res) & ~frm_ovf_n;
 
   // ==== units. Each unit has one enable, its next value and one flop block ====
   // The strobes of each `unique case (1'b1)` exclude each other, so every selection is one AND-OR level.
@@ -328,7 +332,7 @@ module i2c_tgt
     endcase
 
   // ---- u_txn: flags of the transaction ----
-  logic is_sr_nxt, addr_seen_nxt, addressed_nxt, active_nxt, devid_armed_nxt, first_data_nxt, pec_res_nxt, a10_sel_nxt, hold_a10_nxt, hold_pec_nxt, txn_en;
+  logic is_sr_nxt, addr_seen_nxt, addressed_nxt, active_nxt, devid_armed_nxt, first_data_nxt, pec_res_nxt, frm_ovf_nxt, a10_sel_nxt, hold_a10_nxt, hold_pec_nxt, txn_en;
   assign is_sr_nxt       = g_start ? (bus_busy & r_addr_seen) : r_is_sr;
   assign addr_seen_nxt   = ~txn_clr & (r_addr_seen | (a_end & a_isaddr));
   assign addressed_nxt   = ~txn_clr & (r_addressed | ad_ack);
@@ -336,11 +340,12 @@ module i2c_tgt
   assign devid_armed_nxt = ~txn_clr & ~(a_end & ~hit_devid_rd) & (r_devid_armed | r_deva_ack);
   assign first_data_nxt  = ad_ack | (r_first_data & ~r_data);
   assign pec_res_nxt     = ~txn_clr & pec_res_n;
+  assign frm_ovf_nxt     = ~txn_clr & frm_ovf_n;
   assign a10_sel_nxt     = ~txn_clr & ~(a_end & ~hit_a10r) & (r_a10_sel | ((ad_ack | ad_drop) & mode_a10));
   assign hold_a10_nxt    = ad_ack ? mode_a10 : r_hold_a10;
   assign hold_pec_nxt    = r_data ? r_pok : r_hold_pec;
-  assign txn_en = |({is_sr_nxt, addr_seen_nxt, addressed_nxt, active_nxt, devid_armed_nxt, first_data_nxt, pec_res_nxt, a10_sel_nxt, hold_a10_nxt, hold_pec_nxt}
-                  ^ {r_is_sr,   r_addr_seen,   r_addressed,   r_active,   r_devid_armed,   r_first_data,   r_pec_res,   r_a10_sel,   r_hold_a10,   r_hold_pec});
+  assign txn_en = |({is_sr_nxt, addr_seen_nxt, addressed_nxt, active_nxt, devid_armed_nxt, first_data_nxt, pec_res_nxt, frm_ovf_nxt, a10_sel_nxt, hold_a10_nxt, hold_pec_nxt}
+                  ^ {r_is_sr,   r_addr_seen,   r_addressed,   r_active,   r_devid_armed,   r_first_data,   r_pec_res,   r_frm_ovf,   r_a10_sel,   r_hold_a10,   r_hold_pec});
 
   // ---- u_flag: flags of the byte in progress ----
   logic hold_valid_nxt, tx_loaded_nxt, tx_req_sent_nxt, drop_nxt, pec_exp_nxt, last_nxt, nak_rest_nxt, ack_go_nxt, tx_last_nxt, qk_first_nxt, ff_nxt, qk_cand_nxt, flag_en;
@@ -429,10 +434,10 @@ module i2c_tgt
       if (byte_en)    r_byte <= byte_nxt;
 
   always_ff @(posedge ck_txn or negedge rst_n)
-    if (!rst_n)       {r_is_sr, r_addr_seen, r_addressed, r_active, r_devid_armed, r_first_data, r_pec_res, r_a10_sel, r_hold_a10, r_hold_pec} <= '0;
+    if (!rst_n)       {r_is_sr, r_addr_seen, r_addressed, r_active, r_devid_armed, r_first_data, r_pec_res, r_frm_ovf, r_a10_sel, r_hold_a10, r_hold_pec} <= '0;
     else if (l1_tgt)
-      if (txn_en)     {r_is_sr, r_addr_seen, r_addressed, r_active, r_devid_armed, r_first_data, r_pec_res, r_a10_sel, r_hold_a10, r_hold_pec}
-                   <= {is_sr_nxt, addr_seen_nxt, addressed_nxt, active_nxt, devid_armed_nxt, first_data_nxt, pec_res_nxt, a10_sel_nxt, hold_a10_nxt, hold_pec_nxt};
+      if (txn_en)     {r_is_sr, r_addr_seen, r_addressed, r_active, r_devid_armed, r_first_data, r_pec_res, r_frm_ovf, r_a10_sel, r_hold_a10, r_hold_pec}
+                   <= {is_sr_nxt, addr_seen_nxt, addressed_nxt, active_nxt, devid_armed_nxt, first_data_nxt, pec_res_nxt, frm_ovf_nxt, a10_sel_nxt, hold_a10_nxt, hold_pec_nxt};
 
   always_ff @(posedge ck_flag or negedge rst_n)
     if (!rst_n)       {r_hold_valid, r_tx_loaded, r_tx_req_sent, r_drop, r_pec_exp, r_last, r_nak_rest, r_ack_go, r_tx_last, r_qk_first, r_ff, r_qk_cand} <= '0;
@@ -493,7 +498,7 @@ module i2c_tgt
   assign trx_push   = (end_entry & trx_free1) | ((ad_ack | r_data) & trx_free2) | h_push;
   always_comb
     unique case (1'b1)
-      end_entry: trx_wdata = {stop_entry & pec_res_n, TAG_STOP, 6'b0, idle_entry, tout_entry};
+      end_entry: trx_wdata = {stop_entry & pec_res_n, TAG_STOP, frm_ovf_n, 5'b0, idle_entry, tout_entry};
       ad_ack:    trx_wdata = addr_entry;
       r_data:    trx_wdata = data_entry;
       default:   trx_wdata = held_entry;
@@ -525,7 +530,7 @@ module i2c_tgt
   assign ev_tstop    = stop_entry | idle_entry;
   assign ev_ttx_done = txack_fall & ~tx_more & mode_tx & ~r_drop;
   assign ev_gc_swrst = r_data & r_tst.gc & r_first_data & (r_byte == 8'h06);
-  assign ev_trx_ovf  = (end_entry & ~trx_free1) | ad_ovf | ad_drop | r_ovf | ((tg_tout | (en & scl_tout)) & r_hold_valid);
+  assign ev_trx_ovf  = (end_entry & ~trx_free1) | trx_lost;
   assign ev_ttx_unf  = l_unf | (tx_last & r_ff & r_qk_first);
   assign ev_tack_req = r_ackw;
   assign ev_tarb     = tarb & (mode_tx | mode_devt) & ~r_ff;
@@ -552,7 +557,7 @@ module i2c_tgt
                      ^{bit_en ? bit_cnt_nxt : r_bit_cnt, ackcnt_en ? ackcnt_nxt : r_ackcnt},
                      ^{want_nxt, drop_nxt, tx_loaded_nxt, tx_req_sent_nxt, tx_last_nxt, last_nxt, qk_first_nxt, qk_cand_nxt, ff_nxt, hold_valid_nxt,
                        pec_exp_nxt, nak_rest_nxt, ack_go_nxt},
-                     ^{addressed_nxt, active_nxt, is_sr_nxt, addr_seen_nxt, first_data_nxt, pec_res_nxt, hold_pec_nxt, a10_sel_nxt, hold_a10_nxt,
+                     ^{addressed_nxt, active_nxt, is_sr_nxt, addr_seen_nxt, first_data_nxt, pec_res_nxt, frm_ovf_nxt, hold_pec_nxt, a10_sel_nxt, hold_a10_nxt,
                        tst_d.gc, tst_d.rw, tst_d.slot, tst_d.addr1_hit},
                      ^{state_nxt, mode_nxt, hd_ok_nxt, tsel_nxt, devid_idx_nxt}};
     i2c_cg_tree #(.CG_MODE(CG_MODE)) u_cg_sp (.clk_i(clk), .cg_dis_i(cg_dis), .en_i(sp_en), .clk_o(ck_sp));
@@ -564,7 +569,7 @@ module i2c_tgt
                   ^{r_bit_cnt, r_ackcnt},
                   ^{r_want, r_drop, r_tx_loaded, r_tx_req_sent, r_tx_last, r_last, r_qk_first, r_qk_cand, r_ff, r_hold_valid,
                     r_pec_exp, r_nak_rest, r_ack_go},
-                  ^{r_addressed, r_active, r_is_sr, r_addr_seen, r_first_data, r_pec_res, r_hold_pec, r_a10_sel, r_hold_a10,
+                  ^{r_addressed, r_active, r_is_sr, r_addr_seen, r_first_data, r_pec_res, r_frm_ovf, r_hold_pec, r_a10_sel, r_hold_a10,
                     r_tst.gc, r_tst.rw, r_tst.slot, r_tst.addr1_hit},
                   ^{r_state, r_mode, r_hd_ok, r_tsel, r_devid_idx}};
     assign sp_err = now ^ r_sp ^ sp_inj;
